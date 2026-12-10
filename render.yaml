@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: leo-f1-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run server
+    envVars:
+      - key: NODE_VERSION
+        value: "20"

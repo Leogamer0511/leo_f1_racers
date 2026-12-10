@@ -13,13 +13,19 @@ export type RemotePlayer = {
   place: number | null;
 };
 
+export type NetTraffic = { id: number; lane: number; d: number; speed: number; color: string };
+export type RaceSettings = { trackId: string; difficulty: string };
+export type TopScore = { name: string; score: number; room?: string; at?: number };
+
 export type NetEvents = {
   onOpen?: () => void;
   onClose?: () => void;
   onError?: () => void;
-  onPlayers?: (players: RemotePlayer[]) => void;
-  onStart?: () => void;
+  onSnapshot?: (players: RemotePlayer[], traffic: NetTraffic[]) => void;
+  onStart?: (settings?: RaceSettings) => void;
   onCrash?: (id: string, place: number) => void;
+  onChat?: (name: string, text: string) => void;
+  onTop?: (scores: TopScore[]) => void;
 };
 
 const SEND_INTERVAL_MS = 100;
@@ -58,11 +64,15 @@ export class NetClient {
         this.connected = true;
         this.ev.onOpen?.();
       } else if (m.t === "players") {
-        this.ev.onPlayers?.(m.players as RemotePlayer[]);
+        this.ev.onSnapshot?.(m.players as RemotePlayer[], (m.traffic ?? []) as NetTraffic[]);
       } else if (m.t === "start") {
-        this.ev.onStart?.();
+        this.ev.onStart?.(m.settings as RaceSettings | undefined);
       } else if (m.t === "crash") {
         this.ev.onCrash?.(String(m.id), Number(m.place));
+      } else if (m.t === "chat") {
+        this.ev.onChat?.(String(m.name), String(m.text));
+      } else if (m.t === "top") {
+        this.ev.onTop?.((m.scores ?? []) as TopScore[]);
       }
     };
     this.ws.onerror = () => {
@@ -101,11 +111,19 @@ export class NetClient {
     }
   }
 
-  sendStart() {
-    if (this.connected && this.ws) this.ws.send(JSON.stringify({ t: "start" }));
+  sendStart(settings?: RaceSettings) {
+    if (this.connected && this.ws) this.ws.send(JSON.stringify({ t: "start", settings }));
   }
 
   sendCrash(score: number) {
     if (this.connected && this.ws) this.ws.send(JSON.stringify({ t: "crash", score }));
+  }
+
+  sendChat(text: string) {
+    if (this.connected && this.ws) this.ws.send(JSON.stringify({ t: "chat", text }));
+  }
+
+  requestTop() {
+    if (this.connected && this.ws) this.ws.send(JSON.stringify({ t: "top" }));
   }
 }

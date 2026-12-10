@@ -4,3 +4,12 @@ body {
   margin: 0;
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
+
+@keyframes flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

@@ -3,15 +3,22 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { NetClient, type RemotePlayer } from "@/net/NetClient";
+import { NetClient, type RemotePlayer, type NetTraffic } from "@/net/NetClient";
 
 const LANE_X = [-3.4, -1.15, 1.15, 3.4];
 const PLAYER_Z = 4;
 const SPAWN_Z = -130;
 const LAP_LENGTH = 2500;
 const POOL = 12;
+const ITEM_POOL = 6;
+const REMOTE_POOL = 8;
+const NITRO_COST = 30;
+const NITRO_TIME = 1.6;
 
 type Enemy = { id: number; lane: number; z: number; speed: number; color: string };
+type Item = { id: number; lane: number; z: number; kind: "coin" | "turbo" };
+type SfxName = "beep" | "go" | "crash" | "lap" | "coin" | "nitro";
+type CamMode = "chase" | "topo" | "cockpit";
 
 type Driver = { id: string; name: string; team: string; color: string; speed: number; handling: number };
 
@@ -22,30 +29,18 @@ const DRIVERS: Driver[] = [
   { id: "zoe", name: "Zoe Alpina", team: "Alpina Verde", color: "#34d399", speed: 0.98, handling: 1.05 },
   { id: "duda", name: "Duda Foguete", team: "Foguete Racing", color: "#a78bfa", speed: 1.04, handling: 0.92 },
   { id: "coruja", name: "Max Coruja", team: "Coruja Motors", color: "#e2e8f0", speed: 0.99, handling: 1.03 },
+  { id: "kika", name: "Kika Serra", team: "Equipe Serra", color: "#f472b6", speed: 0.96, handling: 1.1 },
+  { id: "tico", name: "Tico Barros", team: "Barros Speed", color: "#84cc16", speed: 1.02, handling: 0.97 },
+  { id: "ivo", name: "Ivo Gelo", team: "Polar GP", color: "#38bdf8", speed: 0.95, handling: 1.06 },
+  { id: "raio", name: "Raio Negro", team: "Noturna Racing", color: "#facc15", speed: 1.05, handling: 0.93 },
 ];
 
-const StatBar = ({ label, value }: { label: string; value: number }) => (
-  <div className="flex items-center gap-1.5">
-    <span className="w-14 text-[10px] uppercase tracking-wide text-white/50">{label}</span>
-    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
-      <div
-        className="h-full rounded-full bg-white/70"
-        style={{ width: `${Math.round(((value - 0.9) / 0.2) * 100)}%` }}
-      />
-    </div>
-  </div>
-);
-
-type GameState = {
-  x: number; lane: number; speed: number; distance: number; score: number;
-  enemies: Enemy[]; spawnTimer: number; nextId: number; lastLane: number;
-  curve: number; curveTarget: number; curveTimer: number;
-  lapStart: number; lapCount: number; lastLap: number | null; bestLap: number | null;
-  speedMul: number; handling: number;
-  lapLength: number; curveMul: number; trafficMul: number;
-};
-
-const ENEMY_COLORS = ["#ef4444", "#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#e2e8f0"];
+type DifficultyId = "facil" | "normal" | "dificil";
+const DIFFICULTIES: { id: DifficultyId; label: string; lives: number; trafficMul: number; speedMul: number }[] = [
+  { id: "facil", label: "😊 Fácil", lives: 3, trafficMul: 0.7, speedMul: 0.94 },
+  { id: "normal", label: "🙂 Normal", lives: 2, trafficMul: 1.0, speedMul: 1.0 },
+  { id: "dificil", label: "😈 Difícil", lives: 1, trafficMul: 1.3, speedMul: 1.05 },
+];
 
 type Track = {
   id: string; flag: string; country: string; name: string;
@@ -84,6 +79,26 @@ const TRACKS: Track[] = [
     curve: 1.0, lapLength: 2500, traffic: 0.9, night: true,
     colors: { sky: "#020617", grass: "#0a1a0f", road: "#0f172a", edge: "#64748b" },
   },
+  {
+    id: "ned", flag: "🇳🇱", country: "Holanda", name: "Zandvoort",
+    curve: 1.2, lapLength: 2400, traffic: 1.0, night: false,
+    colors: { sky: "#a5b4fc", grass: "#166534", road: "#1e293b", edge: "#fbbf24" },
+  },
+  {
+    id: "mex", flag: "🇲🇽", country: "México", name: "Hermanos Rodríguez",
+    curve: 1.05, lapLength: 2600, traffic: 1.1, night: false,
+    colors: { sky: "#fca5a5", grass: "#4d7c0f", road: "#3f3f46", edge: "#fafafa" },
+  },
+  {
+    id: "sgp", flag: "🇸🇬", country: "Singapura", name: "Marina Bay",
+    curve: 1.15, lapLength: 2300, traffic: 1.15, night: true,
+    colors: { sky: "#020617", grass: "#0a1a0f", road: "#0f172a", edge: "#f472b6" },
+  },
+  {
+    id: "gbr", flag: "🇬🇧", country: "Reino Unido", name: "Silverstone",
+    curve: 1.0, lapLength: 2700, traffic: 1.0, night: false,
+    colors: { sky: "#94a3b8", grass: "#3f6212", road: "#1e293b", edge: "#e2e8f0" },
+  },
 ];
 
 const curveStars = (t: Track) => {
@@ -93,6 +108,52 @@ const curveStars = (t: Track) => {
 
 // deslocamento visual da curva, baseado na profundidade z
 const curveOffset = (z: number, curve: number) => curve * 0.0015 * z * z;
+
+const applyShadows = (g: THREE.Group | null) => {
+  if (!g) return;
+  g.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+  });
+};
+
+type Records = { best: number; byTrack: Record<string, number> };
+const loadRecords = (): Records => {
+  try {
+    const r = JSON.parse(localStorage.getItem("leo-f1-records") || "");
+    if (r && typeof r.best === "number" && r.byTrack) return r;
+  } catch {}
+  return { best: 0, byTrack: {} };
+};
+const saveRecords = (r: Records) => {
+  try {
+    localStorage.setItem("leo-f1-records", JSON.stringify(r));
+  } catch {}
+};
+
+const StatBar = ({ label, value }: { label: string; value: number }) => (
+  <div className="flex items-center gap-1.5">
+    <span className="w-14 text-[10px] uppercase tracking-wide text-white/50">{label}</span>
+    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+      <div
+        className="h-full rounded-full bg-white/70"
+        style={{ width: `${Math.round(((value - 0.9) / 0.2) * 100)}%` }}
+      />
+    </div>
+  </div>
+);
+
+type GameState = {
+  x: number; lane: number; speed: number; distance: number; score: number; bonus: number;
+  enemies: Enemy[]; items: Item[]; spawnTimer: number; itemTimer: number; nextId: number; lastLane: number;
+  curve: number; curveTarget: number; curveTimer: number;
+  lapStart: number; lapCount: number; lastLap: number | null; bestLap: number | null;
+  speedMul: number; handling: number;
+  lapLength: number; curveMul: number; trafficMul: number;
+  lives: number; invuln: number; nitro: number; nitroActive: number;
+  multi: boolean;
+};
+
+const ENEMY_COLORS = ["#ef4444", "#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#e2e8f0"];
 
 // Carro estilo F1
 function F1Car({ color, headlights }: { color: string; headlights?: boolean }) {
@@ -152,7 +213,39 @@ function F1Car({ color, headlights }: { color: string; headlights?: boolean }) {
   );
 }
 
-// Pista em segmentos para permitir curvas
+// Chuva (partículas)
+function Rain() {
+  const ref = useRef<THREE.Points>(null);
+  const geo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const n = 500;
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 30;
+      pos[i * 3 + 1] = Math.random() * 14;
+      pos[i * 3 + 2] = 6 - Math.random() * 50;
+    }
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    return g;
+  }, []);
+  useFrame((_, delta) => {
+    if (!ref.current) return;
+    const attr = ref.current.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    for (let i = 1; i < arr.length; i += 3) {
+      arr[i] -= 28 * Math.min(delta, 0.05);
+      if (arr[i] < 0) arr[i] = 14;
+    }
+    attr.needsUpdate = true;
+  });
+  return (
+    <points ref={ref} geometry={geo}>
+      <pointsMaterial color="#cbd5e1" size={0.08} transparent opacity={0.7} />
+    </points>
+  );
+}
+
+// Pista em segmentos para permitir curvas (com cenário lateral)
 function Road({
   curveRef,
   curveScaleRef,
@@ -170,6 +263,21 @@ function Road({
     for (let z = 12; z >= -130; z -= 7) arr.push(z);
     return arr;
   }, []);
+  const scenery = useMemo(() => {
+    const arr: { z: number; side: number; kind: "tree" | "stand"; tone: number }[] = [];
+    segments.forEach((z, i) => {
+      if (i % 5 === 2) {
+        arr.push({ z, side: -1, kind: "tree", tone: 0 });
+        arr.push({ z, side: 1, kind: "tree", tone: 1 });
+      }
+      if (i % 7 === 3) {
+        arr.push({ z, side: -1, kind: "stand", tone: i % 2 });
+        arr.push({ z, side: 1, kind: "stand", tone: (i + 1) % 2 });
+      }
+    });
+    return arr;
+  }, [segments]);
+  const standColors = ["#b91c1c", "#1d4ed8"];
 
   useFrame(() => {
     const curve = curveRef.current * curveScaleRef.current;
@@ -180,13 +288,13 @@ function Road({
 
   return (
     <>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -60]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -60]} receiveShadow>
         <planeGeometry args={[240, 280]} />
         <meshStandardMaterial color={night ? "#0a1a0f" : track.colors.grass} />
       </mesh>
       {segments.map((z, i) => (
         <group key={i} ref={(el) => { groups.current[i] = el; }} position={[0, 0, z]}>
-          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} receiveShadow>
             <planeGeometry args={[10.6, 7.2]} />
             <meshStandardMaterial color={night ? "#0f172a" : track.colors.road} roughness={0.95} />
           </mesh>
@@ -196,6 +304,33 @@ function Road({
               <meshStandardMaterial color={night ? "#64748b" : track.colors.edge} />
             </mesh>
           ))}
+        </group>
+      ))}
+      {scenery.map((s, i) => (
+        <group key={i} position={[s.side * 9.5, 0, s.z]}>
+          {s.kind === "tree" ? (
+            <>
+              <mesh position={[0, 0.7, 0]}>
+                <cylinderGeometry args={[0.12, 0.16, 1.4, 6]} />
+                <meshStandardMaterial color="#78350f" />
+              </mesh>
+              <mesh position={[0, 2.1, 0]}>
+                <coneGeometry args={[1.1, 2.4, 7]} />
+                <meshStandardMaterial color={night ? "#14532d" : s.tone === 0 ? "#16a34a" : "#15803d"} />
+              </mesh>
+            </>
+          ) : (
+            <>
+              <mesh position={[0, 1.1, 0]} rotation={[0, s.side > 0 ? Math.PI : 0, 0]}>
+                <boxGeometry args={[6, 2.2, 2.4]} />
+                <meshStandardMaterial color={night ? "#1e293b" : standColors[s.tone]} roughness={0.8} />
+              </mesh>
+              <mesh position={[0, 2.4, s.side * -1.4]} rotation={[0.5, 0, 0]}>
+                <boxGeometry args={[6.4, 0.15, 2.6]} />
+                <meshStandardMaterial color="#e2e8f0" />
+              </mesh>
+            </>
+          )}
         </group>
       ))}
     </>
@@ -242,17 +377,27 @@ function GameWorld({
   statusRef,
   gameRef,
   onGameOver,
+  onCrash,
   night,
   driverColor,
+  rain,
+  trafficRef,
+  sfx,
 }: {
   statusRef: React.MutableRefObject<string>;
   gameRef: React.MutableRefObject<GameState>;
   onGameOver: (score: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => void;
+  onCrash: () => void;
   night: boolean;
   driverColor: string;
+  rain: boolean;
+  trafficRef: React.MutableRefObject<NetTraffic[]>;
+  sfx: (name: SfxName) => void;
 }) {
   const playerRef = useRef<THREE.Group>(null);
+  const flameRef = useRef<THREE.Mesh>(null);
   const enemiesRef = useRef<THREE.Group>(null);
+  const itemsRef = useRef<THREE.Group>(null);
   const [poolColors, setPoolColors] = useState<string[]>(() => Array(POOL).fill("#ffffff"));
 
   useFrame((state, delta) => {
@@ -260,7 +405,6 @@ function GameWorld({
     const playing = statusRef.current === "playing";
     const dt = Math.min(delta, 0.05);
 
-    // curvas: alvo muda a cada 6s
     if (playing) {
       s.curveTimer -= dt;
       if (s.curveTimer <= 0) {
@@ -271,39 +415,77 @@ function GameWorld({
     }
 
     if (playing) {
-      s.speed = (14 + s.score / 90) * (s.speedMul ?? 1);
+      if (s.invuln > 0) s.invuln -= dt;
+      s.nitro = Math.min(100, s.nitro + 14 * dt);
+      if (s.nitroActive > 0) s.nitroActive -= dt;
+
+      s.speed = (14 + s.score / 90) * s.speedMul * (s.nitroActive > 0 ? 1.45 : 1);
       s.distance += s.speed * dt;
-      s.score = Math.floor(s.distance * 2);
+      s.score = Math.floor(s.distance * 2) + s.bonus;
 
       // voltas
-      if (s.distance - s.lapStart >= (s.lapLength ?? LAP_LENGTH)) {
+      if (s.distance - s.lapStart >= s.lapLength) {
         const lapTime = (s.distance - s.lapStart) / s.speed;
         s.lastLap = lapTime;
         if (s.bestLap === null || lapTime < s.bestLap) s.bestLap = lapTime;
         s.lapStart = s.distance;
         s.lapCount += 1;
+        sfx("lap");
       }
 
       const targetX = LANE_X[s.lane];
-      s.x += (targetX - s.x) * Math.min(1, dt * 10 * (s.handling ?? 1));
+      s.x += (targetX - s.x) * Math.min(1, dt * 10 * s.handling * (rain ? 0.72 : 1));
 
-      s.spawnTimer -= dt;
-      if (s.spawnTimer <= 0) {
-        const lanes = [0, 1, 2, 3].filter((l) => l !== s.lastLane || Math.random() < 0.3);
-        const lane = lanes[Math.floor(Math.random() * lanes.length)];
-        s.lastLane = lane;
-        s.enemies.push({
-          id: s.nextId++,
-          lane,
-          z: SPAWN_Z,
-          speed: 3 + Math.random() * 4,
-          color: ENEMY_COLORS[Math.floor(Math.random() * ENEMY_COLORS.length)],
-        });
-        s.spawnTimer = Math.max(0.5, (1.4 - s.score / 6000) * (s.trafficMul ?? 1));
+      if (s.multi) {
+        // tráfego sincronizado pelo servidor
+        s.enemies = trafficRef.current.map((t) => ({
+          id: t.id, lane: t.lane, z: PLAYER_Z - (t.d - s.distance), speed: t.speed, color: t.color,
+        }));
+      } else {
+        s.spawnTimer -= dt;
+        if (s.spawnTimer <= 0) {
+          const lanes = [0, 1, 2, 3].filter((l) => l !== s.lastLane || Math.random() < 0.3);
+          const lane = lanes[Math.floor(Math.random() * lanes.length)];
+          s.lastLane = lane;
+          s.enemies.push({
+            id: s.nextId++,
+            lane,
+            z: SPAWN_Z,
+            speed: 3 + Math.random() * 4,
+            color: ENEMY_COLORS[Math.floor(Math.random() * ENEMY_COLORS.length)],
+          });
+          s.spawnTimer = Math.max(0.5, (1.4 - s.score / 6000) * s.trafficMul);
+        }
+        for (const e of s.enemies) e.z += (s.speed - e.speed) * dt;
+        s.enemies = s.enemies.filter((e: Enemy) => e.z < 12);
       }
 
-      for (const e of s.enemies) e.z += (s.speed - e.speed) * dt;
-      s.enemies = s.enemies.filter((e: Enemy) => e.z < 12);
+      // itens (apenas no solo)
+      if (!s.multi) {
+        s.itemTimer -= dt;
+        if (s.itemTimer <= 0) {
+          const lane = Math.floor(Math.random() * 4);
+          s.items.push({ id: s.nextId++, lane, z: SPAWN_Z, kind: Math.random() < 0.65 ? "coin" : "turbo" });
+          s.itemTimer = 3.5 + Math.random() * 3;
+        }
+        for (const it of s.items) it.z += s.speed * dt;
+        const picked = s.items.filter(
+          (it) => Math.abs(it.z - PLAYER_Z) < 2.2 && Math.abs(LANE_X[it.lane] - s.x) < 1.5
+        );
+        if (picked.length) {
+          s.items = s.items.filter((it) => !picked.includes(it));
+          for (const it of picked) {
+            if (it.kind === "coin") {
+              s.bonus += 25;
+              sfx("coin");
+            } else {
+              s.nitro = Math.min(100, s.nitro + 50);
+              sfx("nitro");
+            }
+          }
+        }
+        s.items = s.items.filter((it) => it.z < 12);
+      }
 
       setPoolColors((prev) => {
         let changed = false;
@@ -320,15 +502,29 @@ function GameWorld({
       const hit = s.enemies.some(
         (e: Enemy) => Math.abs(e.z - PLAYER_Z) < 2.4 && Math.abs(LANE_X[e.lane] - s.x) < 1.6
       );
-      if (hit) {
-        statusRef.current = "over";
-        onGameOver(s.score, { lastLap: s.lastLap, bestLap: s.bestLap });
+      if (hit && s.invuln <= 0) {
+        s.lives -= 1;
+        sfx("crash");
+        if (s.lives <= 0) {
+          statusRef.current = "over";
+          onGameOver(s.score, { lastLap: s.lastLap, bestLap: s.bestLap });
+        } else {
+          s.invuln = 2.5;
+          for (const e of s.enemies) if (Math.abs(e.z - PLAYER_Z) < 8) e.z = SPAWN_Z;
+          onCrash();
+        }
       }
     }
 
     if (playerRef.current) {
       playerRef.current.position.x = s.x + curveOffset(PLAYER_Z, s.curve);
       playerRef.current.position.y = playing ? 0.08 * Math.sin(state.clock.elapsedTime * 30) : 0;
+      playerRef.current.visible = s.invuln > 0 ? Math.floor(state.clock.elapsedTime * 8) % 2 === 0 : true;
+    }
+    if (flameRef.current) {
+      flameRef.current.visible = s.nitroActive > 0;
+      const sc = 0.7 + 0.3 * Math.sin(state.clock.elapsedTime * 40);
+      flameRef.current.scale.set(sc, sc, sc);
     }
 
     if (enemiesRef.current) {
@@ -339,17 +535,50 @@ function GameWorld({
         child.position.set(LANE_X[e.lane] + curveOffset(e.z, s.curve), 0, e.z);
       });
     }
+
+    if (itemsRef.current) {
+      itemsRef.current.children.forEach((child, i) => {
+        const it = s.items[i];
+        child.visible = !!it;
+        if (!it) return;
+        child.position.set(LANE_X[it.lane] + curveOffset(it.z, s.curve), 0.75, it.z);
+        child.rotation.y = state.clock.elapsedTime * 2.5;
+      });
+    }
   });
 
   return (
     <>
       <group ref={playerRef} position={[0, 0, PLAYER_Z]} rotation={[0, Math.PI, 0]}>
-        <F1Car color={driverColor} headlights={night} />
+        <group ref={applyShadows}>
+          <F1Car color={driverColor} headlights={night} />
+        </group>
+        <mesh ref={flameRef} position={[0, 0.35, 2.9]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
+          <coneGeometry args={[0.22, 0.9, 8]} />
+          <meshBasicMaterial color="#fb923c" />
+        </mesh>
       </group>
       <group ref={enemiesRef}>
         {poolColors.map((c, i) => (
-          <group key={i} visible={false} position={[0, 0, -999]} rotation={[0, Math.PI, 0]}>
+          <group key={i} ref={applyShadows} visible={false} position={[0, 0, -999]} rotation={[0, Math.PI, 0]}>
             <F1Car color={c} headlights={night} />
+          </group>
+        ))}
+      </group>
+      <group ref={itemsRef}>
+        {Array.from({ length: ITEM_POOL }).map((_, i) => (
+          <group key={i} visible={false} position={[0, 0.75, -999]}>
+            {i % 3 === 2 ? (
+              <mesh>
+                <octahedronGeometry args={[0.4, 0]} />
+                <meshBasicMaterial color="#ef4444" />
+              </mesh>
+            ) : (
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.35, 0.35, 0.1, 12]} />
+                <meshBasicMaterial color="#fbbf24" />
+              </mesh>
+            )}
           </group>
         ))}
       </group>
@@ -357,17 +586,51 @@ function GameWorld({
   );
 }
 
-function CameraRig({ gameRef }: { gameRef: React.MutableRefObject<GameState> }) {
+function CameraRig({
+  gameRef,
+  camModeRef,
+}: {
+  gameRef: React.MutableRefObject<GameState>;
+  camModeRef: React.MutableRefObject<CamMode>;
+}) {
   useFrame((state) => {
     const s = gameRef.current;
-    const targetX = s.x * 0.55 + curveOffset(PLAYER_Z, s.curve);
-    state.camera.position.x += (targetX - state.camera.position.x) * 0.08;
-    state.camera.lookAt(s.x * 0.4 + s.curve * 2.5, 0.6, -14);
+    const cam = state.camera;
+    const curve = s.curve * s.curveMul;
+    let tx = s.x * 0.55 + curveOffset(PLAYER_Z, curve);
+    let ty = 3.4;
+    let tz = 9;
+    let lx = s.x * 0.4 + curve * 2.5;
+    let ly = 0.6;
+    let lz = -14;
+    if (camModeRef.current === "topo") {
+      tx = s.x * 0.5 + curveOffset(PLAYER_Z, curve);
+      ty = 26;
+      tz = 0;
+      lx = s.x * 0.4;
+      ly = 0;
+      lz = -22;
+    } else if (camModeRef.current === "cockpit") {
+      tx = s.x + curveOffset(PLAYER_Z, curve);
+      ty = 1.25;
+      tz = PLAYER_Z - 1.1;
+      lx = s.x * 0.7 + curveOffset(-12, curve);
+      ly = 0.6;
+      lz = -20;
+    }
+    cam.position.x += (tx - cam.position.x) * 0.08;
+    cam.position.y += (ty - cam.position.y) * 0.08;
+    cam.position.z += (tz - cam.position.z) * 0.08;
+    cam.lookAt(lx, ly, lz);
+    const pcam = cam as THREE.PerspectiveCamera;
+    const fov = 62 + (s.nitroActive > 0 ? 9 : 0);
+    if (Math.abs(pcam.fov - fov) > 0.1) {
+      pcam.fov += (fov - pcam.fov) * 0.12;
+      pcam.updateProjectionMatrix();
+    }
   });
   return null;
 }
-
-const REMOTE_POOL = 8;
 
 function RemotePlayers({
   remotesRef,
@@ -411,7 +674,7 @@ function RemotePlayers({
   return (
     <group>
       {colors.map((c, i) => (
-        <group key={i} ref={(el) => { groups.current[i] = el; }} visible={false} position={[0, 0, -999]} rotation={[0, Math.PI, 0]}>
+        <group key={i} ref={applyShadows} visible={false} position={[0, 0, -999]} rotation={[0, Math.PI, 0]}>
           <F1Car color={c} headlights={night} />
         </group>
       ))}
@@ -430,46 +693,70 @@ export default function F1RacingGame() {
   const [status, setStatus] = useState<"menu" | "countdown" | "playing" | "over">("menu");
   const [count, setCount] = useState(5);
   const [score, setScore] = useState(0);
-  const [best, setBest] = useState(0);
   const [lastLap, setLastLap] = useState<number | null>(null);
   const [bestLap, setBestLap] = useState<number | null>(null);
   const [night, setNight] = useState(false);
+  const [rain, setRain] = useState(false);
   const [muted, setMuted] = useState(false);
   const [driverId, setDriverId] = useState(DRIVERS[0].id);
   const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
   const [trackId, setTrackId] = useState(TRACKS[0].id);
   const track = TRACKS.find((t) => t.id === trackId) ?? TRACKS[0];
+  const [difficulty, setDifficulty] = useState<DifficultyId>("normal");
+  const diff = DIFFICULTIES.find((d) => d.id === difficulty) ?? DIFFICULTIES[1];
+  const [camMode, setCamMode] = useState<CamMode>("chase");
+  const [records, setRecords] = useState<Records>(() => loadRecords());
+  const [crashAt, setCrashAt] = useState(0);
   const [mode, setMode] = useState<"solo" | "multi">("solo");
   const [netStatus, setNetStatus] = useState<"off" | "connecting" | "lobby" | "error">("off");
-  const [serverUrl, setServerUrl] = useState("ws://localhost:8787");
+  const [serverUrl, setServerUrl] = useState(
+    typeof window !== "undefined" && window.location.protocol === "https:"
+      ? `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`
+      : "ws://localhost:8787"
+  );
   const [roomCode, setRoomCode] = useState("SALA1");
   const [playerName, setPlayerName] = useState("Piloto");
   const [players, setPlayers] = useState<RemotePlayer[]>([]);
   const [myPlace, setMyPlace] = useState<number | null>(null);
-  const netRef = useRef(new NetClient());
-  const remotesRef = useRef<RemotePlayer[]>([]);
+  const [chatMsgs, setChatMsgs] = useState<{ name: string; text: string }[]>([]);
+  const [top, setTop] = useState<{ name: string; score: number }[]>([]);
+
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const driverRef = useRef(driver);
   driverRef.current = driver;
   const trackRef = useRef(track);
   trackRef.current = track;
-  const [, setTick] = useState(0);
+  const diffRef = useRef(diff);
+  diffRef.current = diff;
+  const camModeRef = useRef<CamMode>("chase");
+  camModeRef.current = camMode;
 
-  const statusRef = useRef(status);
-  statusRef.current = status;
+  const netRef = useRef(new NetClient());
+  const remotesRef = useRef<RemotePlayer[]>([]);
+  const trafficRef = useRef<NetTraffic[]>([]);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+
   const gameRef = useRef<GameState>({
-    x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0,
-    enemies: [], spawnTimer: 0, nextId: 1, lastLane: -1,
+    x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0, bonus: 0,
+    enemies: [], items: [], spawnTimer: 0, itemTimer: 3, nextId: 1, lastLane: -1,
     curve: 0, curveTarget: 0, curveTimer: 5,
     lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
     speedMul: 1, handling: 1,
     lapLength: LAP_LENGTH, curveMul: 1, trafficMul: 1,
+    lives: 2, invuln: 0, nitro: 0, nitroActive: 0,
+    multi: false,
   });
   const curveRef = useRef(0);
   const curveScaleRef = useRef(1);
   const speedRef = useRef(14);
 
-  // ===== som de motor =====
-  const audioRef = useRef<{ ctx: AudioContext; osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null>(null);
+  // ===== áudio: motor + efeitos =====
+  const audioRef = useRef<{
+    ctx: AudioContext; osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode;
+  } | null>(null);
   const startEngine = useCallback(() => {
     if (audioRef.current) return;
     try {
@@ -508,9 +795,38 @@ export default function F1RacingGame() {
     audioRef.current = null;
   }, []);
 
-  // tick para som, curva e refs fora do Canvas
+  const sfx = useCallback((name: SfxName) => {
+    const a = audioRef.current;
+    if (!a || mutedRef.current) return;
+    const { ctx } = a;
+    const t = ctx.currentTime;
+    const tone = (type: OscillatorType, f0: number, f1: number, dur: number, vol: number) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t);
+      if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(t);
+      o.stop(t + dur + 0.02);
+    };
+    if (name === "beep") tone("sine", 440, 440, 0.15, 0.08);
+    else if (name === "go") tone("sine", 880, 880, 0.4, 0.1);
+    else if (name === "crash") tone("sawtooth", 220, 40, 0.35, 0.14);
+    else if (name === "lap") {
+      tone("sine", 660, 660, 0.12, 0.08);
+      tone("sine", 880, 880, 0.18, 0.08);
+    } else if (name === "coin") tone("sine", 1320, 1320, 0.09, 0.07);
+    else if (name === "nitro") tone("sawtooth", 180, 900, 0.4, 0.08);
+  }, []);
+
+  const [, setTick] = useState(0);
+
   useEffect(() => {
-    const hud = setInterval(() => setTick((t) => t + 1), 500);
+    const hud = setInterval(() => setTick((t) => t + 1), 400);
     return () => clearInterval(hud);
   }, []);
 
@@ -520,16 +836,45 @@ export default function F1RacingGame() {
       const s: GameState = gameRef.current;
       speedRef.current = s.speed;
       curveRef.current = s.curve;
-      curveScaleRef.current = s.curveMul ?? 1;
+      curveScaleRef.current = s.curveMul;
+
       const net = netRef.current;
       if (net.connected && statusRef.current === "playing") {
         net.sendState({ dist: s.distance, lane: s.lane, x: s.x, speed: s.speed, lapCount: s.lapCount, bestLap: s.bestLap });
       }
+
+      // minimapa
+      const mc = minimapRef.current;
+      if (mc && statusRef.current === "playing") {
+        const ctx2d = mc.getContext("2d");
+        if (ctx2d) {
+          const w = mc.width;
+          const h = mc.height;
+          ctx2d.clearRect(0, 0, w, h);
+          ctx2d.fillStyle = "rgba(2,6,23,0.65)";
+          ctx2d.fillRect(0, 0, w, h);
+          ctx2d.fillStyle = "#475569";
+          ctx2d.fillRect(w / 2 - 7, 0, 14, h);
+          const py = h - 22;
+          const dot = (rel: number, lane: number, color: string, r: number) => {
+            const y = py - rel * 1.6;
+            if (y < 3 || y > h - 3) return;
+            ctx2d.fillStyle = color;
+            ctx2d.beginPath();
+            ctx2d.arc(5 + lane * ((w - 10) / 3), y, r, 0, Math.PI * 2);
+            ctx2d.fill();
+          };
+          for (const e of s.enemies) dot(PLAYER_Z - e.z, e.lane, "#94a3b8", 2);
+          for (const p of remotesRef.current) if (!p.crashed) dot(p.dist - s.distance, p.lane, p.color, 3);
+          dot(0, s.lane, driverRef.current.color, 3.5);
+        }
+      }
+
       const a = audioRef.current;
       if (a) {
-        const target = statusRef.current === "playing" ? (muted ? 0 : 0.035) : 0;
+        const target = statusRef.current === "playing" ? (mutedRef.current ? 0 : 0.035) : 0;
         a.gain.gain.setTargetAtTime(target, a.ctx.currentTime, 0.1);
-        const freq = 55 + s.speed * 6;
+        const freq = 55 + s.speed * 6 + (s.nitroActive > 0 ? 60 : 0);
         a.osc.frequency.setTargetAtTime(freq, a.ctx.currentTime, 0.05);
         a.osc2.frequency.setTargetAtTime(freq * 0.5, a.ctx.currentTime, 0.05);
       }
@@ -537,64 +882,109 @@ export default function F1RacingGame() {
     };
     id = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(id);
-  }, [muted]);
+  }, []);
 
   useEffect(() => () => stopEngine(), [stopEngine]);
+  useEffect(() => () => netRef.current.disconnect(), []);
 
   const runCountdown = useCallback(() => {
     setStatus("countdown");
     setCount(5);
     let n = 5;
+    sfx("beep");
     const iv = setInterval(() => {
       n -= 1;
       setCount(n);
       if (n <= 0) {
         clearInterval(iv);
+        sfx("go");
         setStatus("playing");
+      } else {
+        sfx("beep");
       }
     }, 700);
-  }, []);
+  }, [sfx]);
 
-  const beginRace = useCallback(() => {
-    const d = driverRef.current;
-    const t = trackRef.current;
-    gameRef.current = {
-      x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0,
-      enemies: [], spawnTimer: 1.2, nextId: 1, lastLane: -1,
-      curve: 0, curveTarget: 0, curveTimer: 5,
-      lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
-      speedMul: d.speed, handling: d.handling,
-      lapLength: t.lapLength, curveMul: t.curve, trafficMul: t.traffic,
-    };
-    startEngine();
-    runCountdown();
-  }, [runCountdown, startEngine]);
+  const beginRace = useCallback(
+    (opts?: { track?: Track; difficulty?: DifficultyId; multi?: boolean }) => {
+      const d = driverRef.current;
+      const t = opts?.track ?? trackRef.current;
+      const df = DIFFICULTIES.find((x) => x.id === (opts?.difficulty ?? diffRef.current.id)) ?? DIFFICULTIES[1];
+      gameRef.current = {
+        x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0, bonus: 0,
+        enemies: [], items: [], spawnTimer: 1.2, itemTimer: 3, nextId: 1, lastLane: -1,
+        curve: 0, curveTarget: 0, curveTimer: 5,
+        lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
+        speedMul: d.speed * df.speedMul, handling: d.handling,
+        lapLength: t.lapLength, curveMul: t.curve, trafficMul: t.traffic * df.trafficMul,
+        lives: df.lives, invuln: 0, nitro: 0, nitroActive: 0,
+        multi: !!opts?.multi,
+      };
+      startEngine();
+      runCountdown();
+    },
+    [runCountdown, startEngine]
+  );
 
   const start = useCallback(() => {
     setMyPlace(null);
-    if (mode === "multi") netRef.current.sendStart();
-    beginRace();
+    setCrashAt(0);
+    if (mode === "multi") netRef.current.sendStart({ trackId: trackRef.current.id, difficulty: diffRef.current.id });
+    beginRace({ multi: mode === "multi" });
   }, [beginRace, mode]);
+
+  const activateNitro = useCallback(() => {
+    const s = gameRef.current;
+    if (statusRef.current !== "playing" || s.nitro < NITRO_COST || s.nitroActive > 0) return;
+    s.nitro -= NITRO_COST;
+    s.nitroActive = NITRO_TIME;
+    sfx("nitro");
+  }, [sfx]);
+
+  const cycleCam = useCallback(() => {
+    setCamMode((m) => (m === "chase" ? "cockpit" : m === "cockpit" ? "topo" : "chase"));
+  }, []);
 
   const connectNet = useCallback(() => {
     setNetStatus("connecting");
     setMyPlace(null);
+    setChatMsgs([]);
     netRef.current.connect(serverUrl.trim(), roomCode.trim().toUpperCase() || "SALA1", playerName.trim() || "Piloto", driverRef.current.color, {
-      onOpen: () => setNetStatus("lobby"),
+      onOpen: () => {
+        setNetStatus("lobby");
+        netRef.current.requestTop();
+      },
       onClose: () => {
         setNetStatus("off");
         setPlayers([]);
         remotesRef.current = [];
+        trafficRef.current = [];
       },
       onError: () => setNetStatus((st) => (st === "connecting" ? "error" : st)),
-      onPlayers: (ps) => {
+      onSnapshot: (ps, traffic) => {
         setPlayers(ps);
         remotesRef.current = ps.filter((p) => p.id !== netRef.current.id);
+        trafficRef.current = traffic;
       },
-      onStart: () => beginRace(),
+      onStart: (settings) => {
+        if (settings?.trackId) {
+          const t = TRACKS.find((x) => x.id === settings.trackId);
+          if (t) {
+            setTrackId(t.id);
+            setNight(t.night);
+            trackRef.current = t;
+          }
+        }
+        if (settings?.difficulty) diffRef.current = DIFFICULTIES.find((x) => x.id === settings.difficulty) ?? DIFFICULTIES[1];
+        setMyPlace(null);
+        setCrashAt(0);
+        beginRace({ track: trackRef.current, difficulty: diffRef.current.id, multi: true });
+      },
       onCrash: (id, place) => {
         if (id === netRef.current.id) setMyPlace(place);
       },
+      onChat: (name, text) => setChatMsgs((prev) => [...prev.slice(-4), { name, text }]),
+      onTop: (scores) => setTop(scores),
     });
     startEngine();
   }, [serverUrl, roomCode, playerName, beginRace, startEngine]);
@@ -603,21 +993,38 @@ export default function F1RacingGame() {
     netRef.current.disconnect();
     setNetStatus("off");
     setPlayers([]);
+    setChatMsgs([]);
+    setTop([]);
     remotesRef.current = [];
+    trafficRef.current = [];
     stopEngine();
   }, [stopEngine]);
 
-  useEffect(() => () => netRef.current.disconnect(), []);
+  const onGameOver = useCallback(
+    (sc: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => {
+      setScore(sc);
+      setLastLap(lapInfo.lastLap);
+      setBestLap(lapInfo.bestLap);
+      setRecords((prev) => {
+        const tid = trackRef.current.id;
+        const next: Records = {
+          best: Math.max(prev.best, sc),
+          byTrack: { ...prev.byTrack, [tid]: Math.max(prev.byTrack[tid] ?? 0, sc) },
+        };
+        saveRecords(next);
+        return next;
+      });
+      if (netRef.current.connected) {
+        netRef.current.sendCrash(sc);
+        netRef.current.requestTop();
+      }
+      stopEngine();
+      setStatus("over");
+    },
+    [stopEngine]
+  );
 
-  const onGameOver = useCallback((sc: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => {
-    setScore(sc);
-    setBest((b) => Math.max(b, sc));
-    setLastLap(lapInfo.lastLap);
-    setBestLap(lapInfo.bestLap);
-    if (netRef.current.connected) netRef.current.sendCrash(sc);
-    stopEngine();
-    setStatus("over");
-  }, [stopEngine]);
+  const onCrashFlash = useCallback(() => setCrashAt(Date.now()), []);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -628,10 +1035,12 @@ export default function F1RacingGame() {
       }
       if (e.key === "ArrowLeft" || e.key === "a") s.lane = Math.max(0, s.lane - 1);
       if (e.key === "ArrowRight" || e.key === "d") s.lane = Math.min(3, s.lane + 1);
+      if (e.key === "Shift" || e.key === "n") activateNitro();
+      if (e.key === "c") cycleCam();
     };
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
-  }, [start]);
+  }, [start, activateNitro, cycleCam]);
 
   const move = (dir: -1 | 1) => {
     if (statusRef.current !== "playing") return;
@@ -640,22 +1049,35 @@ export default function F1RacingGame() {
   };
 
   const skyColor = night ? "#020617" : track.colors.sky;
+  const standings = [...players].sort((a, b) => b.dist - a.dist);
+  const trackBest = records.byTrack[track.id] ?? 0;
 
   return (
     <div className={`min-h-screen p-4 text-white ${night ? "bg-[radial-gradient(circle_at_top,#1e1b4b,#020617)]" : "bg-[radial-gradient(circle_at_top,#0c4a6e,#020617)]"}`}>
       <div className="mx-auto flex max-w-4xl flex-col items-center gap-4">
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold">🏎️ Corrida Turbo 3D - F1</h1>
-            <p className="text-sm text-white/60">Setas (ou A/D) para trocar de faixa. Espaço para largar.</p>
+            <h1 className="text-2xl font-bold">🏎️ Leo Formula Racing</h1>
+            <p className="text-sm text-white/60">Setas/A-D trocam de faixa · Shift = nitro · C = câmera · Espaço = largar</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge className="bg-white/10 text-white">🏎️ {driver.name}</Badge>
             <Badge className="bg-white/10 text-white">{track.flag} {track.name}</Badge>
-            {netStatus === "lobby" && <Badge className="bg-white/10 text-white">👥 {players.length}</Badge>}
-            <Badge className="bg-white/10 text-white">Recorde: {best}</Badge>
-            <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount ?? 1}</Badge>
-            <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
+            <Badge className="bg-white/10 text-white">Recorde: {records.best}</Badge>
+            {status === "playing" && (
+              <>
+                <Badge className="bg-red-500/20 text-red-200">{"❤️".repeat(Math.max(0, gameRef.current.lives)) || "💀"}</Badge>
+                <Badge className="bg-amber-500/20 text-amber-200">⚡ {Math.round(gameRef.current.nitro)}%</Badge>
+                <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount}</Badge>
+                <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
+              </>
+            )}
+            <Button variant="outline" size="sm" onClick={cycleCam}>
+              🎥 {camMode === "chase" ? "Perseguição" : camMode === "cockpit" ? "Cockpit" : "Topo"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setRain((r) => !r)}>
+              {rain ? "☀️ Seco" : "🌧️ Chuva"}
+            </Button>
             <Button variant="outline" size="sm" onClick={() => setNight((n) => !n)}>
               {night ? "☀️ Dia" : "🌙 Noite"}
             </Button>
@@ -666,31 +1088,72 @@ export default function F1RacingGame() {
         </div>
 
         <div className="relative h-[520px] w-full overflow-hidden rounded-2xl border border-white/10 shadow-2xl">
-          <Canvas camera={{ position: [0, 3.4, 9], fov: 62 }}>
+          <Canvas camera={{ position: [0, 3.4, 9], fov: 62 }} shadows>
             <color attach="background" args={[skyColor]} />
             <fog attach="fog" args={[skyColor, 40, 130]} />
             <ambientLight intensity={night ? 0.35 : 0.7} />
-            <directionalLight position={[6, 10, 4]} intensity={night ? 0.5 : 1.4} />
+            <directionalLight
+              position={[6, 12, 4]}
+              intensity={night ? 0.5 : 1.4}
+              castShadow
+              shadow-mapSize-width={1024}
+              shadow-mapSize-height={1024}
+              shadow-camera-left={-20}
+              shadow-camera-right={20}
+              shadow-camera-top={20}
+              shadow-camera-bottom={-140}
+            />
             {night && <pointLight position={[0, 2, PLAYER_Z]} intensity={12} distance={12} color="#fef9c3" />}
             <Road curveRef={curveRef} curveScaleRef={curveScaleRef} night={night} track={track} />
             <DashLines speedRef={speedRef} curveRef={curveRef} curveScaleRef={curveScaleRef} />
-            <GameWorld statusRef={statusRef} gameRef={gameRef} onGameOver={onGameOver} night={night} driverColor={driver.color} />
+            <GameWorld
+              statusRef={statusRef}
+              gameRef={gameRef}
+              onGameOver={onGameOver}
+              onCrash={onCrashFlash}
+              night={night}
+              driverColor={driver.color}
+              rain={rain}
+              trafficRef={trafficRef}
+              sfx={sfx}
+            />
             <RemotePlayers remotesRef={remotesRef} gameRef={gameRef} night={night} />
-            <CameraRig gameRef={gameRef} />
+            {rain && <Rain />}
+            <CameraRig gameRef={gameRef} camModeRef={camModeRef} />
           </Canvas>
+
+          <canvas
+            ref={minimapRef}
+            width={44}
+            height={200}
+            className="absolute right-2 top-2 h-[200px] w-[44px] rounded-lg border border-white/10"
+          />
+
+          {crashAt > 0 && (
+            <div key={crashAt} className="pointer-events-none absolute inset-0 animate-[flash_0.45s_ease-out_forwards] bg-red-500/40" />
+          )}
 
           {status === "menu" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/60 p-4 backdrop-blur-sm">
-              <h2 className="text-3xl font-bold">🏎️ Corrida Turbo 3D</h2>
+              <h2 className="text-3xl font-bold">🏎️ Leo Formula Racing</h2>
               <div className="flex gap-2">
                 <Button variant={mode === "solo" ? "default" : "outline"} size="sm" onClick={() => setMode("solo")}>🎮 Solo</Button>
                 <Button variant={mode === "multi" ? "default" : "outline"} size="sm" onClick={() => setMode("multi")}>🌐 Multiplayer</Button>
               </div>
-              <p className="max-w-xs text-center text-sm text-white/70">
-                Escolha piloto e pista, largue com luzes, desvie do tráfego e marque a melhor volta!
-              </p>
+              <div className="flex gap-2">
+                {DIFFICULTIES.map((d) => (
+                  <Button
+                    key={d.id}
+                    variant={d.id === difficulty ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setDifficulty(d.id)}
+                  >
+                    {d.label}
+                  </Button>
+                ))}
+              </div>
               <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pilotos</p>
-              <div className="grid max-h-48 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
+              <div className="grid max-h-40 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
                 {DRIVERS.map((d) => (
                   <button
                     key={d.id}
@@ -713,7 +1176,7 @@ export default function F1RacingGame() {
                 ))}
               </div>
               <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pistas</p>
-              <div className="grid max-h-40 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
+              <div className="grid max-h-36 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
                 {TRACKS.map((t) => (
                   <button
                     key={t.id}
@@ -721,6 +1184,7 @@ export default function F1RacingGame() {
                     onClick={() => {
                       setTrackId(t.id);
                       setNight(t.night);
+                      setRain(false);
                     }}
                     className={`flex flex-col gap-0.5 rounded-xl border p-2.5 text-left transition-all ${
                       t.id === trackId
@@ -745,7 +1209,7 @@ export default function F1RacingGame() {
                       className="h-8 min-w-0 flex-1 rounded-md border border-white/20 bg-black/40 px-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-white/40"
                       value={serverUrl}
                       onChange={(e) => setServerUrl(e.target.value)}
-                      placeholder="ws://servidor:8787"
+                      placeholder="wss://servidor"
                     />
                     <input
                       className="h-8 w-24 rounded-md border border-white/20 bg-black/40 px-2 text-xs uppercase text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-white/40"
@@ -770,6 +1234,31 @@ export default function F1RacingGame() {
                       ) : (
                         <div className="text-center text-xs text-white/50">Aguardando o anfitrião largar…</div>
                       )}
+                      <div className="flex flex-wrap justify-center gap-1">
+                        {["Boa sorte!", "Vamos! 🏁", "Boa corrida!", "😂😂"].map((msg) => (
+                          <Button key={msg} size="sm" variant="outline" className="h-7 px-2 text-[10px]" onClick={() => netRef.current.sendChat(msg)}>
+                            {msg}
+                          </Button>
+                        ))}
+                      </div>
+                      {chatMsgs.length > 0 && (
+                        <div className="max-h-16 overflow-y-auto rounded-md bg-black/30 p-1.5 text-[11px] text-white/70">
+                          {chatMsgs.map((c, i) => (
+                            <div key={i}><span className="font-bold text-white/90">{c.name}:</span> {c.text}</div>
+                          ))}
+                        </div>
+                      )}
+                      {top.length > 0 && (
+                        <div className="rounded-md bg-black/30 p-1.5 text-[11px]">
+                          <div className="mb-1 font-bold text-amber-200">🏆 Top global</div>
+                          {top.slice(0, 5).map((s, i) => (
+                            <div key={i} className="flex justify-between text-white/70">
+                              <span>{["🥇", "🥈", "🥉"][i] ?? `${i + 1}.`} {s.name}</span>
+                              <span>{s.score}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <Button size="sm" variant="outline" onClick={disconnectNet}>Desconectar</Button>
                     </>
                   ) : (
@@ -777,7 +1266,6 @@ export default function F1RacingGame() {
                       {netStatus === "connecting" ? "Conectando…" : netStatus === "error" ? "Tentar de novo" : "Conectar"}
                     </Button>
                   )}
-                  <p className="text-center text-[10px] text-white/40">Rode o servidor com: npm run server</p>
                 </div>
               )}
               {mode === "solo" && <Button size="lg" onClick={start}>Largar</Button>}
@@ -786,7 +1274,6 @@ export default function F1RacingGame() {
 
           {status === "countdown" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-6 bg-black/70 backdrop-blur-sm">
-              {/* luzes de largada da F1 */}
               <div className="flex gap-2">
                 {[1, 2, 3, 4, 5].map((i) => (
                   <div
@@ -802,12 +1289,26 @@ export default function F1RacingGame() {
           )}
 
           {status === "over" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 backdrop-blur-sm">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
               <h2 className="text-2xl font-bold">💥 Bateu!</h2>
               <p className="text-lg">Pontuação: <span className="font-bold text-amber-300">{score}</span></p>
               <p className="text-sm text-white/70">Última volta: {fmtTime(lastLap)} · Melhor volta: {fmtTime(bestLap)}</p>
               {myPlace !== null && <Badge className="bg-sky-500/20 text-sky-200">🏁 {myPlace}º lugar de {players.length}</Badge>}
-              {score >= best && score > 0 && <Badge className="bg-amber-500/20 text-amber-200">🏆 Novo recorde!</Badge>}
+              {score >= records.best && score > 0 && <Badge className="bg-amber-500/20 text-amber-200">🏆 Novo recorde!</Badge>}
+              {score >= trackBest && score > 0 && records.best > trackBest && (
+                <Badge className="bg-emerald-500/20 text-emerald-200">{track.flag} Recorde da pista!</Badge>
+              )}
+              {mode === "multi" && (
+                <div className="w-full max-w-xs rounded-xl border border-white/10 bg-black/40 p-3 text-sm">
+                  <div className="mb-1 font-bold text-white/80">📊 Corrida ao vivo</div>
+                  {standings.map((p, i) => (
+                    <div key={p.id} className="flex justify-between text-white/70">
+                      <span>{["🥇", "🥈", "🥉"][i] ?? `${i + 1}.`} {p.name}{p.crashed ? " 💥" : ""}</span>
+                      <span>{p.dist} m</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               <Button size="lg" onClick={mode === "multi" ? () => setStatus("menu") : start}>
                 {mode === "multi" ? "Voltar ao lobby" : "Correr de novo"}
               </Button>
@@ -815,8 +1316,9 @@ export default function F1RacingGame() {
           )}
         </div>
 
-        <div className="flex w-full gap-3 md:hidden">
+        <div className="flex w-full gap-2 md:hidden">
           <Button className="flex-1 py-6 text-2xl" variant="outline" onPointerDown={() => move(-1)}>◀</Button>
+          <Button className="flex-1 py-6 text-2xl" variant="outline" onPointerDown={activateNitro}>⚡</Button>
           <Button className="flex-1 py-6 text-2xl" variant="outline" onPointerDown={() => move(1)}>▶</Button>
         </div>
       </div>
