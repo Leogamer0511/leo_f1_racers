@@ -101,6 +101,6 @@ app/src/main/assets/capacitor.plugins.json
 app/src/main/res/xml/config.xml
 
 # Assinatura (nunca commitar)
-*.keystore
+!leo-f1-release.keystore
 *.jks
 keystore.properties

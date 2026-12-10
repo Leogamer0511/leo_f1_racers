@@ -74,19 +74,11 @@ O repositório já contém o projeto Android (Capacitor) e um workflow que **ger
 2. Quando terminar, baixe o artifact **`app-release-aab`** — esse é o arquivo que sobe na Play Store.
 3. Na primeira execução também aparecerá o artifact **`signing-keystore`**: **baixe e guarde esse arquivo em segurança** (é a chave que assina o app; sem ela não é possível atualizar o app depois).
 
-### 3. Fixar a chave de assinatura (uma vez só)
+### 3. Chave de assinatura
 
-Enquanto os secrets não existirem, cada build gera uma chave nova. Para fixar a chave que você baixou:
+A chave que assina o app já está no repositório (`android/leo-f1-release.keystore`, senha `leof1pass`, alias `leo-f1`) — todos os builds saem com a mesma assinatura automaticamente. Não é preciso configurar nada.
 
-1. Gere o conteúdo em base64 do arquivo baixado:
-   - Linux/Mac/Git Bash: `base64 -w0 leo-f1-release.keystore > keystore.b64`
-   - PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("leo-f1-release.keystore")) | Set-Content keystore.b64`
-2. No GitHub: **Settings → Secrets and variables → Actions → New repository secret** e cadastre:
-   - `ANDROID_KEYSTORE_BASE64` = conteúdo do `keystore.b64`
-   - `ANDROID_KEYSTORE_PASSWORD` = `leof1pass`
-   - `ANDROID_KEY_ALIAS` = `leo-f1`
-   - `ANDROID_KEY_PASSWORD` = `leof1pass`
-3. Rode o workflow de novo — agora todas as versões saem com a mesma assinatura.
+> ⚠️ Como o repositório é público, qualquer pessoa pode ver essa chave. Para um jogo de hobby isso é aceitável (ninguém consegue atualizar seu app na Play sem acesso à sua conta Play Console), mas o ideal em projetos maiores é manter a chave apenas como *secret*.
 
 ### 4. Subir na Play Console
 

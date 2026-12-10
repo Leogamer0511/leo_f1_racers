@@ -45,7 +45,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -f android/leo-f1-release.keystore ]; then
+            echo "Usando a chave que está no repositório."
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/leo-f1-release.keystore
             echo "generated=false" >> "$GITHUB_OUTPUT"
           else
