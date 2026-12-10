@@ -104,5 +104,5 @@ Mude `versionCode` (1 → 2…) e `versionName` em `android/app/build.gradle` a 
 ```bash
 npm run build
 npx cap sync android
-cd android && ./gradlew bundleRelease   # precisa do Android SDK/Java 17
+cd android && ./gradlew bundleRelease   # precisa do Android SDK/Java 21
 ```
