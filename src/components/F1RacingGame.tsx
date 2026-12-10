@@ -12,11 +12,35 @@ const POOL = 12;
 
 type Enemy = { id: number; lane: number; z: number; speed: number; color: string };
 
+type Driver = { id: string; name: string; team: string; color: string; speed: number; handling: number };
+
+const DRIVERS: Driver[] = [
+  { id: "vega", name: "Leão Vega", team: "Scuderia Leão", color: "#ef4444", speed: 1.03, handling: 0.95 },
+  { id: "nina", name: "Nina Turbo", team: "Equipe Vendaval", color: "#22d3ee", speed: 0.97, handling: 1.08 },
+  { id: "bruno", name: "Bruno Kimura", team: "Kimura GP", color: "#f59e0b", speed: 1.0, handling: 1.0 },
+  { id: "zoe", name: "Zoe Alpina", team: "Alpina Verde", color: "#34d399", speed: 0.98, handling: 1.05 },
+  { id: "duda", name: "Duda Foguete", team: "Foguete Racing", color: "#a78bfa", speed: 1.04, handling: 0.92 },
+  { id: "coruja", name: "Max Coruja", team: "Coruja Motors", color: "#e2e8f0", speed: 0.99, handling: 1.03 },
+];
+
+const StatBar = ({ label, value }: { label: string; value: number }) => (
+  <div className="flex items-center gap-1.5">
+    <span className="w-14 text-[10px] uppercase tracking-wide text-white/50">{label}</span>
+    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+      <div
+        className="h-full rounded-full bg-white/70"
+        style={{ width: `${Math.round(((value - 0.9) / 0.2) * 100)}%` }}
+      />
+    </div>
+  </div>
+);
+
 type GameState = {
   x: number; lane: number; speed: number; distance: number; score: number;
   enemies: Enemy[]; spawnTimer: number; nextId: number; lastLane: number;
   curve: number; curveTarget: number; curveTimer: number;
   lapStart: number; lapCount: number; lastLap: number | null; bestLap: number | null;
+  speedMul: number; handling: number;
 };
 
 const ENEMY_COLORS = ["#ef4444", "#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#e2e8f0"];
@@ -155,11 +179,13 @@ function GameWorld({
   gameRef,
   onGameOver,
   night,
+  driverColor,
 }: {
   statusRef: React.MutableRefObject<string>;
   gameRef: React.MutableRefObject<GameState>;
   onGameOver: (score: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => void;
   night: boolean;
+  driverColor: string;
 }) {
   const playerRef = useRef<THREE.Group>(null);
   const enemiesRef = useRef<THREE.Group>(null);
@@ -181,7 +207,7 @@ function GameWorld({
     }
 
     if (playing) {
-      s.speed = 14 + s.score / 90;
+      s.speed = (14 + s.score / 90) * (s.speedMul ?? 1);
       s.distance += s.speed * dt;
       s.score = Math.floor(s.distance * 2);
 
@@ -195,7 +221,7 @@ function GameWorld({
       }
 
       const targetX = LANE_X[s.lane];
-      s.x += (targetX - s.x) * Math.min(1, dt * 10);
+      s.x += (targetX - s.x) * Math.min(1, dt * 10 * (s.handling ?? 1));
 
       s.spawnTimer -= dt;
       if (s.spawnTimer <= 0) {
@@ -254,7 +280,7 @@ function GameWorld({
   return (
     <>
       <group ref={playerRef} position={[0, 0, PLAYER_Z]} rotation={[0, Math.PI, 0]}>
-        <F1Car color="#3b82f6" headlights={night} />
+        <F1Car color={driverColor} headlights={night} />
       </group>
       <group ref={enemiesRef}>
         {poolColors.map((c, i) => (
@@ -293,6 +319,8 @@ export default function F1RacingGame() {
   const [bestLap, setBestLap] = useState<number | null>(null);
   const [night, setNight] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [driverId, setDriverId] = useState(DRIVERS[0].id);
+  const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
   const [, setTick] = useState(0);
 
   const statusRef = useRef(status);
@@ -302,6 +330,7 @@ export default function F1RacingGame() {
     enemies: [], spawnTimer: 0, nextId: 1, lastLane: -1,
     curve: 0, curveTarget: 0, curveTimer: 5,
     lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
+    speedMul: 1, handling: 1,
   });
   const curveRef = useRef(0);
   const speedRef = useRef(14);
@@ -394,10 +423,11 @@ export default function F1RacingGame() {
       enemies: [], spawnTimer: 1.2, nextId: 1, lastLane: -1,
       curve: 0, curveTarget: 0, curveTimer: 5,
       lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
+      speedMul: driver.speed, handling: driver.handling,
     };
     startEngine();
     runCountdown();
-  }, [runCountdown, startEngine]);
+  }, [runCountdown, startEngine, driver]);
 
   const onGameOver = useCallback((sc: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => {
     setScore(sc);
@@ -439,6 +469,7 @@ export default function F1RacingGame() {
             <p className="text-sm text-white/60">Setas (ou A/D) para trocar de faixa. Espaço para largar.</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Badge className="bg-white/10 text-white">🏎️ {driver.name}</Badge>
             <Badge className="bg-white/10 text-white">Recorde: {best}</Badge>
             <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount ?? 1}</Badge>
             <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
@@ -460,7 +491,7 @@ export default function F1RacingGame() {
             {night && <pointLight position={[0, 2, PLAYER_Z]} intensity={12} distance={12} color="#fef9c3" />}
             <Road curveRef={curveRef} night={night} />
             <DashLines speedRef={speedRef} curveRef={curveRef} />
-            <GameWorld statusRef={statusRef} gameRef={gameRef} onGameOver={onGameOver} night={night} />
+            <GameWorld statusRef={statusRef} gameRef={gameRef} onGameOver={onGameOver} night={night} driverColor={driver.color} />
             <CameraRig gameRef={gameRef} />
           </Canvas>
 
@@ -468,8 +499,30 @@ export default function F1RacingGame() {
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 backdrop-blur-sm">
               <h2 className="text-3xl font-bold">🏎️ Corrida Turbo 3D</h2>
               <p className="max-w-xs text-center text-sm text-white/70">
-                Largada com luzes, curvas, voltas cronometradas e modo noite. Acelere!
+                Escolha seu piloto, largue com luzes, desvie do tráfego e marque a melhor volta!
               </p>
+              <div className="grid max-h-56 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
+                {DRIVERS.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setDriverId(d.id)}
+                    className={`flex flex-col gap-1.5 rounded-xl border p-2.5 text-left transition-all ${
+                      d.id === driverId
+                        ? "border-white/60 bg-white/15 ring-2 ring-white/40"
+                        : "border-white/10 bg-black/30 hover:border-white/30 hover:bg-white/5"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/30" style={{ backgroundColor: d.color }} />
+                      <span className="truncate text-xs font-bold text-white">{d.name}</span>
+                    </div>
+                    <span className="truncate text-[10px] text-white/50">{d.team}</span>
+                    <StatBar label="Vel" value={d.speed} />
+                    <StatBar label="Ctrl" value={d.handling} />
+                  </button>
+                ))}
+              </div>
               <Button size="lg" onClick={start}>Largar</Button>
             </div>
           )}
