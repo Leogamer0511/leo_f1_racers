@@ -3,6 +3,7 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { NetClient, type RemotePlayer } from "@/net/NetClient";
 
 const LANE_X = [-3.4, -1.15, 1.15, 3.4];
 const PLAYER_Z = 4;
@@ -366,6 +367,58 @@ function CameraRig({ gameRef }: { gameRef: React.MutableRefObject<GameState> }) 
   return null;
 }
 
+const REMOTE_POOL = 8;
+
+function RemotePlayers({
+  remotesRef,
+  gameRef,
+  night,
+}: {
+  remotesRef: React.MutableRefObject<RemotePlayer[]>;
+  gameRef: React.MutableRefObject<GameState>;
+  night: boolean;
+}) {
+  const groups = useRef<(THREE.Group | null)[]>([]);
+  const [colors, setColors] = useState<string[]>(() => Array(REMOTE_POOL).fill("#ffffff"));
+
+  useFrame(() => {
+    const s = gameRef.current;
+    const remotes = remotesRef.current;
+    let changed = false;
+    const next = colors.slice();
+    remotes.forEach((r, i) => {
+      if (i < REMOTE_POOL && next[i] !== r.color) {
+        next[i] = r.color;
+        changed = true;
+      }
+    });
+    if (changed) setColors(next);
+
+    groups.current.forEach((g, i) => {
+      const r = remotes[i];
+      if (!g) return;
+      const rel = r && !r.crashed ? r.dist - s.distance : null;
+      if (rel === null || rel < -126 || rel > 14) {
+        g.visible = false;
+        return;
+      }
+      g.visible = true;
+      const z = PLAYER_Z - rel;
+      g.position.set(r.x + curveOffset(z, s.curve), 0, z);
+    });
+  });
+
+  return (
+    <group>
+      {colors.map((c, i) => (
+        <group key={i} ref={(el) => { groups.current[i] = el; }} visible={false} position={[0, 0, -999]} rotation={[0, Math.PI, 0]}>
+          <F1Car color={c} headlights={night} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
 function fmtTime(t: number | null) {
   if (t === null || t === undefined) return "--:--";
   const m = Math.floor(t / 60);
@@ -386,6 +439,19 @@ export default function F1RacingGame() {
   const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
   const [trackId, setTrackId] = useState(TRACKS[0].id);
   const track = TRACKS.find((t) => t.id === trackId) ?? TRACKS[0];
+  const [mode, setMode] = useState<"solo" | "multi">("solo");
+  const [netStatus, setNetStatus] = useState<"off" | "connecting" | "lobby" | "error">("off");
+  const [serverUrl, setServerUrl] = useState("ws://localhost:8787");
+  const [roomCode, setRoomCode] = useState("SALA1");
+  const [playerName, setPlayerName] = useState("Piloto");
+  const [players, setPlayers] = useState<RemotePlayer[]>([]);
+  const [myPlace, setMyPlace] = useState<number | null>(null);
+  const netRef = useRef(new NetClient());
+  const remotesRef = useRef<RemotePlayer[]>([]);
+  const driverRef = useRef(driver);
+  driverRef.current = driver;
+  const trackRef = useRef(track);
+  trackRef.current = track;
   const [, setTick] = useState(0);
 
   const statusRef = useRef(status);
@@ -455,6 +521,10 @@ export default function F1RacingGame() {
       speedRef.current = s.speed;
       curveRef.current = s.curve;
       curveScaleRef.current = s.curveMul ?? 1;
+      const net = netRef.current;
+      if (net.connected && statusRef.current === "playing") {
+        net.sendState({ dist: s.distance, lane: s.lane, x: s.x, speed: s.speed, lapCount: s.lapCount, bestLap: s.bestLap });
+      }
       const a = audioRef.current;
       if (a) {
         const target = statusRef.current === "playing" ? (muted ? 0 : 0.035) : 0;
@@ -485,24 +555,66 @@ export default function F1RacingGame() {
     }, 700);
   }, []);
 
-  const start = useCallback(() => {
+  const beginRace = useCallback(() => {
+    const d = driverRef.current;
+    const t = trackRef.current;
     gameRef.current = {
       x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0,
       enemies: [], spawnTimer: 1.2, nextId: 1, lastLane: -1,
       curve: 0, curveTarget: 0, curveTimer: 5,
       lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
-      speedMul: driver.speed, handling: driver.handling,
-      lapLength: track.lapLength, curveMul: track.curve, trafficMul: track.traffic,
+      speedMul: d.speed, handling: d.handling,
+      lapLength: t.lapLength, curveMul: t.curve, trafficMul: t.traffic,
     };
     startEngine();
     runCountdown();
-  }, [runCountdown, startEngine, driver, track]);
+  }, [runCountdown, startEngine]);
+
+  const start = useCallback(() => {
+    setMyPlace(null);
+    if (mode === "multi") netRef.current.sendStart();
+    beginRace();
+  }, [beginRace, mode]);
+
+  const connectNet = useCallback(() => {
+    setNetStatus("connecting");
+    setMyPlace(null);
+    netRef.current.connect(serverUrl.trim(), roomCode.trim().toUpperCase() || "SALA1", playerName.trim() || "Piloto", driverRef.current.color, {
+      onOpen: () => setNetStatus("lobby"),
+      onClose: () => {
+        setNetStatus("off");
+        setPlayers([]);
+        remotesRef.current = [];
+      },
+      onError: () => setNetStatus((st) => (st === "connecting" ? "error" : st)),
+      onPlayers: (ps) => {
+        setPlayers(ps);
+        remotesRef.current = ps.filter((p) => p.id !== netRef.current.id);
+      },
+      onStart: () => beginRace(),
+      onCrash: (id, place) => {
+        if (id === netRef.current.id) setMyPlace(place);
+      },
+    });
+    startEngine();
+  }, [serverUrl, roomCode, playerName, beginRace, startEngine]);
+
+  const disconnectNet = useCallback(() => {
+    netRef.current.disconnect();
+    setNetStatus("off");
+    setPlayers([]);
+    remotesRef.current = [];
+    stopEngine();
+  }, [stopEngine]);
+
+  useEffect(() => () => netRef.current.disconnect(), []);
 
   const onGameOver = useCallback((sc: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => {
     setScore(sc);
     setBest((b) => Math.max(b, sc));
     setLastLap(lapInfo.lastLap);
     setBestLap(lapInfo.bestLap);
+    if (netRef.current.connected) netRef.current.sendCrash(sc);
     stopEngine();
     setStatus("over");
   }, [stopEngine]);
@@ -540,6 +652,7 @@ export default function F1RacingGame() {
           <div className="flex flex-wrap gap-2">
             <Badge className="bg-white/10 text-white">🏎️ {driver.name}</Badge>
             <Badge className="bg-white/10 text-white">{track.flag} {track.name}</Badge>
+            {netStatus === "lobby" && <Badge className="bg-white/10 text-white">👥 {players.length}</Badge>}
             <Badge className="bg-white/10 text-white">Recorde: {best}</Badge>
             <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount ?? 1}</Badge>
             <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
@@ -562,12 +675,17 @@ export default function F1RacingGame() {
             <Road curveRef={curveRef} curveScaleRef={curveScaleRef} night={night} track={track} />
             <DashLines speedRef={speedRef} curveRef={curveRef} curveScaleRef={curveScaleRef} />
             <GameWorld statusRef={statusRef} gameRef={gameRef} onGameOver={onGameOver} night={night} driverColor={driver.color} />
+            <RemotePlayers remotesRef={remotesRef} gameRef={gameRef} night={night} />
             <CameraRig gameRef={gameRef} />
           </Canvas>
 
           {status === "menu" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/60 p-4 backdrop-blur-sm">
               <h2 className="text-3xl font-bold">🏎️ Corrida Turbo 3D</h2>
+              <div className="flex gap-2">
+                <Button variant={mode === "solo" ? "default" : "outline"} size="sm" onClick={() => setMode("solo")}>🎮 Solo</Button>
+                <Button variant={mode === "multi" ? "default" : "outline"} size="sm" onClick={() => setMode("multi")}>🌐 Multiplayer</Button>
+              </div>
               <p className="max-w-xs text-center text-sm text-white/70">
                 Escolha piloto e pista, largue com luzes, desvie do tráfego e marque a melhor volta!
               </p>
@@ -620,7 +738,49 @@ export default function F1RacingGame() {
                   </button>
                 ))}
               </div>
-              <Button size="lg" onClick={start}>Largar</Button>
+              {mode === "multi" && (
+                <div className="flex w-full max-w-md flex-col gap-2 rounded-xl border border-white/10 bg-black/40 p-3">
+                  <div className="flex gap-2">
+                    <input
+                      className="h-8 min-w-0 flex-1 rounded-md border border-white/20 bg-black/40 px-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-white/40"
+                      value={serverUrl}
+                      onChange={(e) => setServerUrl(e.target.value)}
+                      placeholder="ws://servidor:8787"
+                    />
+                    <input
+                      className="h-8 w-24 rounded-md border border-white/20 bg-black/40 px-2 text-xs uppercase text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-white/40"
+                      value={roomCode}
+                      onChange={(e) => setRoomCode(e.target.value)}
+                      placeholder="Sala"
+                    />
+                  </div>
+                  <input
+                    className="h-8 w-full rounded-md border border-white/20 bg-black/40 px-2 text-xs text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-white/40"
+                    value={playerName}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    placeholder="Seu nome"
+                  />
+                  {netStatus === "lobby" ? (
+                    <>
+                      <div className="text-center text-xs text-white/70">
+                        👥 {players.map((p) => `${p.name}${p.host ? " 👑" : ""}`).join(" · ")}
+                      </div>
+                      {netRef.current.host ? (
+                        <Button size="sm" onClick={start}>🏁 Largar a corrida</Button>
+                      ) : (
+                        <div className="text-center text-xs text-white/50">Aguardando o anfitrião largar…</div>
+                      )}
+                      <Button size="sm" variant="outline" onClick={disconnectNet}>Desconectar</Button>
+                    </>
+                  ) : (
+                    <Button size="sm" onClick={connectNet}>
+                      {netStatus === "connecting" ? "Conectando…" : netStatus === "error" ? "Tentar de novo" : "Conectar"}
+                    </Button>
+                  )}
+                  <p className="text-center text-[10px] text-white/40">Rode o servidor com: npm run server</p>
+                </div>
+              )}
+              {mode === "solo" && <Button size="lg" onClick={start}>Largar</Button>}
             </div>
           )}
 
@@ -646,8 +806,11 @@ export default function F1RacingGame() {
               <h2 className="text-2xl font-bold">💥 Bateu!</h2>
               <p className="text-lg">Pontuação: <span className="font-bold text-amber-300">{score}</span></p>
               <p className="text-sm text-white/70">Última volta: {fmtTime(lastLap)} · Melhor volta: {fmtTime(bestLap)}</p>
+              {myPlace !== null && <Badge className="bg-sky-500/20 text-sky-200">🏁 {myPlace}º lugar de {players.length}</Badge>}
               {score >= best && score > 0 && <Badge className="bg-amber-500/20 text-amber-200">🏆 Novo recorde!</Badge>}
-              <Button size="lg" onClick={start}>Correr de novo</Button>
+              <Button size="lg" onClick={mode === "multi" ? () => setStatus("menu") : start}>
+                {mode === "multi" ? "Voltar ao lobby" : "Correr de novo"}
+              </Button>
             </div>
           )}
         </div>

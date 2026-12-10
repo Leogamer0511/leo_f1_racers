@@ -36,3 +36,27 @@ Abra http://localhost:5173 no navegador.
 npm run build
 npm run preview
 ```
+
+## 🌐 Multiplayer
+
+O jogo tem modo multiplayer com salas (corrida fantasma: as posições dos outros jogadores são sincronizadas ~10x/s; o tráfego é simulado localmente em cada tela).
+
+### Rodando o servidor
+
+```bash
+npm run server
+```
+
+O servidor WebSocket sobe na porta `8787` (mude com a variável `PORT`).
+
+### Jogando
+
+1. Inicie o servidor (`npm run server`) em um terminal
+2. Abra o jogo em duas abas/máquinas
+3. No menu, escolha **🌐 Multiplayer**, informe o endereço do servidor (`ws://localhost:8787`), o código da sala e seu nome
+4. O primeiro a conectar é o anfitrião (👑) e dispara a largada para todos
+5. Ao bater, cada jogador recebe sua posição final (1º = último sobrevivente)
+
+### Hospedando online
+
+Faça deploy de `server/index.js` em qualquer host Node (Render, Railway, Fly.io, etc.) e use o endereço `wss://seu-servidor` no campo de servidor do jogo.
