@@ -58,3 +58,51 @@ Abra http://localhost:8787 em duas abas, escolha 🌐 Multiplayer, use o mesmo c
 ```bash
 npm run build
 ```
+
+## 📱 Publicar na Play Store (Android)
+
+O repositório já contém o projeto Android (Capacitor) e um workflow que **gera o `.aab` pronto para a Play Store** no GitHub Actions — você não precisa instalar Android Studio.
+
+### 1. Criar a conta Play Console (só você pode fazer)
+
+- Acesse [play.google.com/console](https://play.google.com/console) e crie a conta de desenvolvedor: **taxa única de US$ 25** + verificação de identidade (documento com foto e selfie) + endereço.
+- Esse passo é obrigatório e não tem como automatizar.
+
+### 2. Gerar o AAB no GitHub Actions
+
+1. Vá em **Actions → Build Android (AAB) → Run workflow**.
+2. Quando terminar, baixe o artifact **`app-release-aab`** — esse é o arquivo que sobe na Play Store.
+3. Na primeira execução também aparecerá o artifact **`signing-keystore`**: **baixe e guarde esse arquivo em segurança** (é a chave que assina o app; sem ela não é possível atualizar o app depois).
+
+### 3. Fixar a chave de assinatura (uma vez só)
+
+Enquanto os secrets não existirem, cada build gera uma chave nova. Para fixar a chave que você baixou:
+
+1. Gere o conteúdo em base64 do arquivo baixado:
+   - Linux/Mac/Git Bash: `base64 -w0 leo-f1-release.keystore > keystore.b64`
+   - PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("leo-f1-release.keystore")) | Set-Content keystore.b64`
+2. No GitHub: **Settings → Secrets and variables → Actions → New repository secret** e cadastre:
+   - `ANDROID_KEYSTORE_BASE64` = conteúdo do `keystore.b64`
+   - `ANDROID_KEYSTORE_PASSWORD` = `leof1pass`
+   - `ANDROID_KEY_ALIAS` = `leo-f1`
+   - `ANDROID_KEY_PASSWORD` = `leof1pass`
+3. Rode o workflow de novo — agora todas as versões saem com a mesma assinatura.
+
+### 4. Subir na Play Console
+
+1. **Todos os apps → Criar app** (nome: *Leo Formula Racing*, jogo/corrida, gratuito).
+2. Preencha a ficha da loja: descrição, capturas de tela (pode usar fotos do jogo), ícone 512×512 (`public/icon-512.png`).
+3. Em **Produção → Nova versão** (ou *Teste interno*, mais rápido para testar), envie o `app-release.aab`.
+4. Complete a Declaração de conteúdo, classificação etária e público-alvo e envie para revisão.
+
+### 5. Atualizações
+
+Mude `versionCode` (1 → 2…) e `versionName` em `android/app/build.gradle` a cada nova versão e gere um novo AAB.
+
+### Build local (opcional)
+
+```bash
+npm run build
+npx cap sync android
+cd android && ./gradlew bundleRelease   # precisa do Android SDK/Java 17
+```

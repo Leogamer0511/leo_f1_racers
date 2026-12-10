@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Leo Formula Racing</string>
+    <string name="title_activity_main">Leo Formula Racing</string>
+    <string name="package_name">com.leogamer0511.leoformularacing</string>
+    <string name="custom_url_scheme">com.leogamer0511.leoformularacing</string>
+</resources>

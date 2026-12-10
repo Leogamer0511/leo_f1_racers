@@ -1,0 +1,93 @@
+name: Build Android (AAB)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "android/**"
+      - "assets/**"
+      - "package.json"
+      - "capacitor.config.ts"
+      - ".github/workflows/android-build.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build web (PWA desligado)
+        run: npm run build
+        env:
+          CAP_PWA: "false"
+
+      - run: npx cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Preparar chave de assinatura
+        id: ks
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/leo-f1-release.keystore
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          else
+            keytool -genkeypair -v -storetype PKCS12 \
+              -keystore android/leo-f1-release.keystore \
+              -alias leo-f1 -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass leof1pass -keypass leof1pass \
+              -dname "CN=Leo Formula Racing, OU=Games, O=Leogamer0511, C=BR"
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chave gerada automaticamente. Baixe o artifact 'signing-keystore' e cadastre os secrets ANDROID_* (veja README) para manter a mesma assinatura nas próximas versões."
+          fi
+          PW="${KEYSTORE_PASSWORD:-leof1pass}"
+          KP="${KEY_PASSWORD:-$PW}"
+          ALIAS="${KEY_ALIAS:-leo-f1}"
+          {
+            echo "storeFile=../leo-f1-release.keystore"
+            echo "storeType=PKCS12"
+            echo "storePassword=$PW"
+            echo "keyAlias=$ALIAS"
+            echo "keyPassword=$KP"
+          } > android/keystore.properties
+
+      - name: Gerar AAB
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+
+      - name: Verificar assinatura
+        run: |
+          cd android
+          build-tools_path=$(ls -d $ANDROID_HOME/build-tools/*/ | tail -1)
+          "$build-tools_path/apksigner" verify --print-certs app/build/outputs/bundle/release/app-release.aab || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Salvar chave gerada (primeira vez)
+        if: steps.ks.outputs.generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signing-keystore
+          path: android/leo-f1-release.keystore
