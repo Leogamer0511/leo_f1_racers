@@ -41,9 +41,54 @@ type GameState = {
   curve: number; curveTarget: number; curveTimer: number;
   lapStart: number; lapCount: number; lastLap: number | null; bestLap: number | null;
   speedMul: number; handling: number;
+  lapLength: number; curveMul: number; trafficMul: number;
 };
 
 const ENEMY_COLORS = ["#ef4444", "#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#e2e8f0"];
+
+type Track = {
+  id: string; flag: string; country: string; name: string;
+  curve: number; lapLength: number; traffic: number; night: boolean;
+  colors: { sky: string; grass: string; road: string; edge: string };
+};
+
+const TRACKS: Track[] = [
+  {
+    id: "bra", flag: "🇧🇷", country: "Brasil", name: "Interlagos",
+    curve: 1.0, lapLength: 2500, traffic: 1.0, night: false,
+    colors: { sky: "#7dd3fc", grass: "#14532d", road: "#1e293b", edge: "#e2e8f0" },
+  },
+  {
+    id: "mon", flag: "🇲🇨", country: "Mônaco", name: "Monte Carlo",
+    curve: 1.35, lapLength: 2200, traffic: 1.15, night: false,
+    colors: { sky: "#93c5fd", grass: "#3f6212", road: "#334155", edge: "#f8fafc" },
+  },
+  {
+    id: "jpn", flag: "🇯🇵", country: "Japão", name: "Suzuka",
+    curve: 1.25, lapLength: 2700, traffic: 1.0, night: false,
+    colors: { sky: "#bfdbfe", grass: "#166534", road: "#1e293b", edge: "#f1f5f9" },
+  },
+  {
+    id: "ita", flag: "🇮🇹", country: "Itália", name: "Monza",
+    curve: 0.7, lapLength: 2800, traffic: 1.25, night: false,
+    colors: { sky: "#60a5fa", grass: "#15803d", road: "#293548", edge: "#e2e8f0" },
+  },
+  {
+    id: "usa", flag: "🇺🇸", country: "EUA", name: "Austin",
+    curve: 1.1, lapLength: 2400, traffic: 1.1, night: false,
+    colors: { sky: "#fdba74", grass: "#92400e", road: "#44403c", edge: "#fde68a" },
+  },
+  {
+    id: "uae", flag: "🇦🇪", country: "Emirados Árabes", name: "Yas Marina",
+    curve: 1.0, lapLength: 2500, traffic: 0.9, night: true,
+    colors: { sky: "#020617", grass: "#0a1a0f", road: "#0f172a", edge: "#64748b" },
+  },
+];
+
+const curveStars = (t: Track) => {
+  const n = Math.max(1, Math.min(5, Math.round(((t.curve - 0.55) / 0.9) * 5)));
+  return "★".repeat(n) + "☆".repeat(5 - n);
+};
 
 // deslocamento visual da curva, baseado na profundidade z
 const curveOffset = (z: number, curve: number) => curve * 0.0015 * z * z;
@@ -107,7 +152,17 @@ function F1Car({ color, headlights }: { color: string; headlights?: boolean }) {
 }
 
 // Pista em segmentos para permitir curvas
-function Road({ curveRef, night }: { curveRef: React.MutableRefObject<number>; night: boolean }) {
+function Road({
+  curveRef,
+  curveScaleRef,
+  night,
+  track,
+}: {
+  curveRef: React.MutableRefObject<number>;
+  curveScaleRef: React.MutableRefObject<number>;
+  night: boolean;
+  track: Track;
+}) {
   const groups = useRef<(THREE.Group | null)[]>([]);
   const segments = useMemo(() => {
     const arr: number[] = [];
@@ -116,7 +171,7 @@ function Road({ curveRef, night }: { curveRef: React.MutableRefObject<number>; n
   }, []);
 
   useFrame(() => {
-    const curve = curveRef.current;
+    const curve = curveRef.current * curveScaleRef.current;
     groups.current.forEach((g, i) => {
       if (g) g.position.x = curveOffset(segments[i], curve);
     });
@@ -126,18 +181,18 @@ function Road({ curveRef, night }: { curveRef: React.MutableRefObject<number>; n
     <>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, -60]}>
         <planeGeometry args={[240, 280]} />
-        <meshStandardMaterial color={night ? "#0a1a0f" : "#14532d"} />
+        <meshStandardMaterial color={night ? "#0a1a0f" : track.colors.grass} />
       </mesh>
       {segments.map((z, i) => (
         <group key={i} ref={(el) => { groups.current[i] = el; }} position={[0, 0, z]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
             <planeGeometry args={[10.6, 7.2]} />
-            <meshStandardMaterial color={night ? "#0f172a" : "#1e293b"} roughness={0.95} />
+            <meshStandardMaterial color={night ? "#0f172a" : track.colors.road} roughness={0.95} />
           </mesh>
           {[-5.5, 5.5].map((x) => (
             <mesh key={x} rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.02, 0]}>
               <planeGeometry args={[0.5, 7.2]} />
-              <meshStandardMaterial color={night ? "#64748b" : "#e2e8f0"} />
+              <meshStandardMaterial color={night ? "#64748b" : track.colors.edge} />
             </mesh>
           ))}
         </group>
@@ -146,7 +201,15 @@ function Road({ curveRef, night }: { curveRef: React.MutableRefObject<number>; n
   );
 }
 
-function DashLines({ speedRef, curveRef }: { speedRef: React.MutableRefObject<number>; curveRef: React.MutableRefObject<number> }) {
+function DashLines({
+  speedRef,
+  curveRef,
+  curveScaleRef,
+}: {
+  speedRef: React.MutableRefObject<number>;
+  curveRef: React.MutableRefObject<number>;
+  curveScaleRef: React.MutableRefObject<number>;
+}) {
   const group = useRef<THREE.Group>(null);
   const lines = useMemo(() => {
     const arr: [number, number][] = [];
@@ -155,7 +218,7 @@ function DashLines({ speedRef, curveRef }: { speedRef: React.MutableRefObject<nu
   }, []);
   useFrame(() => {
     if (!group.current) return;
-    const curve = curveRef.current;
+    const curve = curveRef.current * curveScaleRef.current;
     group.current.children.forEach((child) => {
       child.position.z += speedRef.current * 0.6;
       if (child.position.z > 12) child.position.z -= 144;
@@ -212,7 +275,7 @@ function GameWorld({
       s.score = Math.floor(s.distance * 2);
 
       // voltas
-      if (s.distance - s.lapStart >= LAP_LENGTH) {
+      if (s.distance - s.lapStart >= (s.lapLength ?? LAP_LENGTH)) {
         const lapTime = (s.distance - s.lapStart) / s.speed;
         s.lastLap = lapTime;
         if (s.bestLap === null || lapTime < s.bestLap) s.bestLap = lapTime;
@@ -235,7 +298,7 @@ function GameWorld({
           speed: 3 + Math.random() * 4,
           color: ENEMY_COLORS[Math.floor(Math.random() * ENEMY_COLORS.length)],
         });
-        s.spawnTimer = Math.max(0.5, 1.4 - s.score / 6000);
+        s.spawnTimer = Math.max(0.5, (1.4 - s.score / 6000) * (s.trafficMul ?? 1));
       }
 
       for (const e of s.enemies) e.z += (s.speed - e.speed) * dt;
@@ -321,6 +384,8 @@ export default function F1RacingGame() {
   const [muted, setMuted] = useState(false);
   const [driverId, setDriverId] = useState(DRIVERS[0].id);
   const driver = DRIVERS.find((d) => d.id === driverId) ?? DRIVERS[0];
+  const [trackId, setTrackId] = useState(TRACKS[0].id);
+  const track = TRACKS.find((t) => t.id === trackId) ?? TRACKS[0];
   const [, setTick] = useState(0);
 
   const statusRef = useRef(status);
@@ -331,8 +396,10 @@ export default function F1RacingGame() {
     curve: 0, curveTarget: 0, curveTimer: 5,
     lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
     speedMul: 1, handling: 1,
+    lapLength: LAP_LENGTH, curveMul: 1, trafficMul: 1,
   });
   const curveRef = useRef(0);
+  const curveScaleRef = useRef(1);
   const speedRef = useRef(14);
 
   // ===== som de motor =====
@@ -387,6 +454,7 @@ export default function F1RacingGame() {
       const s: GameState = gameRef.current;
       speedRef.current = s.speed;
       curveRef.current = s.curve;
+      curveScaleRef.current = s.curveMul ?? 1;
       const a = audioRef.current;
       if (a) {
         const target = statusRef.current === "playing" ? (muted ? 0 : 0.035) : 0;
@@ -424,10 +492,11 @@ export default function F1RacingGame() {
       curve: 0, curveTarget: 0, curveTimer: 5,
       lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
       speedMul: driver.speed, handling: driver.handling,
+      lapLength: track.lapLength, curveMul: track.curve, trafficMul: track.traffic,
     };
     startEngine();
     runCountdown();
-  }, [runCountdown, startEngine, driver]);
+  }, [runCountdown, startEngine, driver, track]);
 
   const onGameOver = useCallback((sc: number, lapInfo: { lastLap: number | null; bestLap: number | null }) => {
     setScore(sc);
@@ -458,7 +527,7 @@ export default function F1RacingGame() {
     s.lane = Math.max(0, Math.min(3, s.lane + dir));
   };
 
-  const skyColor = night ? "#020617" : "#7dd3fc";
+  const skyColor = night ? "#020617" : track.colors.sky;
 
   return (
     <div className={`min-h-screen p-4 text-white ${night ? "bg-[radial-gradient(circle_at_top,#1e1b4b,#020617)]" : "bg-[radial-gradient(circle_at_top,#0c4a6e,#020617)]"}`}>
@@ -470,6 +539,7 @@ export default function F1RacingGame() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge className="bg-white/10 text-white">🏎️ {driver.name}</Badge>
+            <Badge className="bg-white/10 text-white">{track.flag} {track.name}</Badge>
             <Badge className="bg-white/10 text-white">Recorde: {best}</Badge>
             <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount ?? 1}</Badge>
             <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
@@ -485,23 +555,24 @@ export default function F1RacingGame() {
         <div className="relative h-[520px] w-full overflow-hidden rounded-2xl border border-white/10 shadow-2xl">
           <Canvas camera={{ position: [0, 3.4, 9], fov: 62 }}>
             <color attach="background" args={[skyColor]} />
-            <fog attach="fog" args={[night ? "#020617" : "#7dd3fc", 40, 130]} />
+            <fog attach="fog" args={[skyColor, 40, 130]} />
             <ambientLight intensity={night ? 0.35 : 0.7} />
             <directionalLight position={[6, 10, 4]} intensity={night ? 0.5 : 1.4} />
             {night && <pointLight position={[0, 2, PLAYER_Z]} intensity={12} distance={12} color="#fef9c3" />}
-            <Road curveRef={curveRef} night={night} />
-            <DashLines speedRef={speedRef} curveRef={curveRef} />
+            <Road curveRef={curveRef} curveScaleRef={curveScaleRef} night={night} track={track} />
+            <DashLines speedRef={speedRef} curveRef={curveRef} curveScaleRef={curveScaleRef} />
             <GameWorld statusRef={statusRef} gameRef={gameRef} onGameOver={onGameOver} night={night} driverColor={driver.color} />
             <CameraRig gameRef={gameRef} />
           </Canvas>
 
           {status === "menu" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 backdrop-blur-sm">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/60 p-4 backdrop-blur-sm">
               <h2 className="text-3xl font-bold">🏎️ Corrida Turbo 3D</h2>
               <p className="max-w-xs text-center text-sm text-white/70">
-                Escolha seu piloto, largue com luzes, desvie do tráfego e marque a melhor volta!
+                Escolha piloto e pista, largue com luzes, desvie do tráfego e marque a melhor volta!
               </p>
-              <div className="grid max-h-56 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
+              <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pilotos</p>
+              <div className="grid max-h-48 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
                 {DRIVERS.map((d) => (
                   <button
                     key={d.id}
@@ -520,6 +591,32 @@ export default function F1RacingGame() {
                     <span className="truncate text-[10px] text-white/50">{d.team}</span>
                     <StatBar label="Vel" value={d.speed} />
                     <StatBar label="Ctrl" value={d.handling} />
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pistas</p>
+              <div className="grid max-h-40 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
+                {TRACKS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setTrackId(t.id);
+                      setNight(t.night);
+                    }}
+                    className={`flex flex-col gap-0.5 rounded-xl border p-2.5 text-left transition-all ${
+                      t.id === trackId
+                        ? "border-white/60 bg-white/15 ring-2 ring-white/40"
+                        : "border-white/10 bg-black/30 hover:border-white/30 hover:bg-white/5"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg">{t.flag}</span>
+                      <span className="truncate text-xs font-bold text-white">{t.country}</span>
+                    </div>
+                    <span className="truncate text-[10px] text-white/50">{t.name}</span>
+                    <span className="text-[10px] text-amber-200">{curveStars(t)}</span>
+                    {t.night && <span className="text-[9px] uppercase tracking-wide text-indigo-300">🌙 Noturna</span>}
                   </button>
                 ))}
               </div>

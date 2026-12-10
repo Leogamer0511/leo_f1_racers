@@ -11,6 +11,8 @@ Jogo de corrida F1 em 3D feito com React, TypeScript, [react-three-fiber](https:
 ## Recursos
 
 - Largada estilo F1 com luzes e contagem regressiva
+- 6 pilotos selecionáveis com atributos de velocidade e controle
+- 6 pistas de países diferentes (Brasil, Mônaco, Japão, Itália, EUA e Emirados Árabes), cada uma com cores próprias, curvas, extensão de volta e nível de tráfego — incluindo uma corrida noturna
 - Pista com curvas dinâmicas
 - Voltas cronometradas (melhor volta e última volta)
 - Tráfego de oponentes com cores variadas
