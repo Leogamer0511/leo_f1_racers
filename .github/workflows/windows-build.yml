@@ -30,7 +30,7 @@ jobs:
           CAP_PWA: "false"
 
       - name: Gerar EXE (instalador + portátil)
-        run: npx electron-builder --win nsis portable
+        run: npx electron-builder --win nsis portable --publish never
 
       - uses: actions/upload-artifact@v4
         with:
