@@ -1,0 +1,36 @@
+# 🏎️ Leo F1 Racers — Corrida Turbo 3D
+
+Jogo de corrida F1 em 3D feito com React, TypeScript, [react-three-fiber](https://docs.pmnd.rs/react-three-fiber) e Tailwind CSS.
+
+## Como jogar
+
+- **Setas ← →** (ou **A/D**): trocar de faixa
+- **Espaço**: largar
+- No celular, use os botões ◀ ▶ na parte de baixo da tela
+
+## Recursos
+
+- Largada estilo F1 com luzes e contagem regressiva
+- Pista com curvas dinâmicas
+- Voltas cronometradas (melhor volta e última volta)
+- Tráfego de oponentes com cores variadas
+- Modo dia/noite
+- Som de motor sintetizado (Web Audio API), com mudo
+- Recorde salvo na sessão
+- Controles de teclado e toque (mobile)
+
+## Rodando localmente
+
+```bash
+npm install
+npm run dev
+```
+
+Abra http://localhost:5173 no navegador.
+
+## Build de produção
+
+```bash
+npm run build
+npm run preview
+```
