@@ -1,4 +1,4 @@
-# 🏎️ Leo F1 Racers — Corrida Turbo 3D
+# 🏎️ Leo Formula Racing— Corrida Turbo 3D
 
 Jogo de corrida F1 em 3D feito com React, TypeScript, [react-three-fiber](https://docs.pmnd.rs/react-three-fiber) e Tailwind CSS.
 
