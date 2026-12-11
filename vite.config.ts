@@ -6,6 +6,14 @@ import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
   base: process.env.GITHUB_PAGES === "true" ? "/leo_f1_racers/" : "/",
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        jogo: fileURLToPath(new URL("./jogo.html", import.meta.url)),
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),
