@@ -13,6 +13,9 @@ const POOL = 12;
 const ITEM_POOL = 6;
 const REMOTE_POOL = 8;
 const NITRO_COST = 30;
+
+const FLAME_BLUE = new THREE.Color("#7dd3fc");
+const FLAME_ORANGE = new THREE.Color("#fb923c");
 const NITRO_TIME = 1.6;
 
 type Enemy = { id: number; lane: number; z: number; speed: number; color: string };
@@ -522,9 +525,15 @@ function GameWorld({
       playerRef.current.visible = s.invuln > 0 ? Math.floor(state.clock.elapsedTime * 8) % 2 === 0 : true;
     }
     if (flameRef.current) {
-      flameRef.current.visible = s.nitroActive > 0;
-      const sc = 0.7 + 0.3 * Math.sin(state.clock.elapsedTime * 40);
-      flameRef.current.scale.set(sc, sc, sc);
+      const fl = flameRef.current;
+      fl.visible = s.nitroActive > 0;
+      if (fl.visible) {
+        const t = state.clock.elapsedTime;
+        const flick = 0.75 + 0.2 * Math.sin(t * 46) * Math.sin(t * 31 + 1.7) + 0.08 * Math.sin(t * 87);
+        const burn = Math.min(1, (1 - s.nitroActive / NITRO_TIME) * 1.4);
+        fl.scale.set(flick, 1.1 + 0.45 * Math.sin(t * 37), flick);
+        (fl.material as THREE.MeshBasicMaterial).color.copy(FLAME_BLUE).lerp(FLAME_ORANGE, burn);
+      }
     }
 
     if (enemiesRef.current) {
