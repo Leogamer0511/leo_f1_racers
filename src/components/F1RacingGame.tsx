@@ -553,7 +553,7 @@ function GameWorld({
         <group ref={applyShadows}>
           <F1Car color={driverColor} headlights={night} />
         </group>
-        <mesh ref={flameRef} position={[0, 0.35, 2.9]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
+        <mesh ref={flameRef} position={[0, 0.35, -2.6]} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
           <coneGeometry args={[0.22, 0.9, 8]} />
           <meshBasicMaterial color="#fb923c" />
         </mesh>
