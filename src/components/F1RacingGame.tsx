@@ -797,7 +797,7 @@ function fmtTime(t: number | null) {
 }
 
 export default function F1RacingGame() {
-  const [status, setStatus] = useState<"title" | "menu" | "countdown" | "playing" | "over">("title");
+  const [status, setStatus] = useState<"title" | "menu" | "countdown" | "playing" | "paused" | "over">("title");
   const [count, setCount] = useState(5);
   const [score, setScore] = useState(0);
   const [lastLap, setLastLap] = useState<number | null>(null);
@@ -1213,6 +1213,24 @@ export default function F1RacingGame() {
 
   const onCrashFlash = useCallback(() => setCrashAt(Date.now()), []);
 
+  const pause = useCallback(() => {
+    if (statusRef.current !== "playing") return;
+    setStatus("paused");
+  }, []);
+
+  const resume = useCallback(() => {
+    if (statusRef.current !== "paused") return;
+    setStatus("playing");
+  }, []);
+
+  const quitToTitle = useCallback(() => {
+    if (netRef.current.connected) disconnectNet();
+    remotesRef.current = [];
+    trafficRef.current = [];
+    stopEngine();
+    setStatus("title");
+  }, [disconnectNet, stopEngine]);
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const s = gameRef.current;
@@ -1220,10 +1238,15 @@ export default function F1RacingGame() {
         toggleFull();
         return;
       }
+      if (e.key === "p") {
+        if (statusRef.current === "playing") pause();
+        else if (statusRef.current === "paused") resume();
+        return;
+      }
       if (statusRef.current !== "playing") {
         if (e.key === " ") {
           if (statusRef.current === "title") setStatus("menu");
-          else if (statusRef.current !== "countdown") start();
+          else if (statusRef.current === "menu" || statusRef.current === "over") start();
         }
         return;
       }
@@ -1234,7 +1257,7 @@ export default function F1RacingGame() {
     };
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
-  }, [start, activateNitro, cycleCam, toggleFull]);
+  }, [start, activateNitro, cycleCam, toggleFull, pause, resume]);
 
   const move = (dir: -1 | 1) => {
     if (statusRef.current !== "playing") return;
@@ -1272,7 +1295,7 @@ export default function F1RacingGame() {
             <div className="f1-redbar h-9 w-1.5" />
             <div>
               <h1 className="f1-title text-xl leading-none">Leo Formula Racing</h1>
-              <p className="text-[11px] text-white/50">Setas/A-D faixa · Shift nitro · C câmera · Espaço largar</p>
+              <p className="text-[11px] text-white/50">Setas/A-D faixa · Shift nitro · C câmera · P pausa · Espaço largar</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1294,6 +1317,11 @@ export default function F1RacingGame() {
             <Button variant="outline" size="sm" onClick={toggleFull}>
               ⛶ Tela cheia
             </Button>
+            {(status === "playing" || status === "paused") && (
+              <Button variant="outline" size="sm" onClick={status === "paused" ? resume : pause}>
+                {status === "paused" ? "▶ Retomar" : "⏸ Pausar"}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -1578,6 +1606,23 @@ export default function F1RacingGame() {
                   <Button size="lg" onClick={start}>LARGAR ▶</Button>
                 </>
               )}
+            </div>
+          )}
+
+          {status === "paused" && (
+            <div className="f1-carbon absolute inset-0 flex flex-col items-center justify-center gap-4 p-4">
+              <div className="f1-redbar h-1.5 w-24" />
+              <h2 className="f1-title text-4xl">Pausa ⏸</h2>
+              <p className="max-w-xs text-center text-sm text-white/60">
+                A corrida está parada. Retome quando estiver pronto — ou encerre e volte para a tela principal.
+              </p>
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button size="lg" onClick={resume}>▶ Retomar</Button>
+                <Button size="lg" variant="outline" onClick={quitToTitle}>🚪 Sair</Button>
+              </div>
+              <span className="f1-font text-[10px] uppercase tracking-widest text-white/40">
+                P retoma a corrida
+              </span>
             </div>
           )}
 
