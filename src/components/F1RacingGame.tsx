@@ -20,6 +20,12 @@ const FLAME_ORANGE = new THREE.Color("#fb923c");
 const RACE_LAPS = 2;
 const RACE_LAP_LENGTH = 1200;
 const BOT_COUNT = 5;
+
+const QUALI_BASE = 64;
+const qualiTime = (speed: number, handling: number, rnd: number) =>
+  QUALI_BASE + (1.05 - speed) * 260 + (1.08 - handling) * 140 + rnd;
+
+type QualiRow = { name: string; color: string; you: boolean; time: number; driverId: string };
 const NITRO_TIME = 1.6;
 
 type Enemy = { id: number; lane: number; z: number; speed: number; color: string };
@@ -116,6 +122,47 @@ const curveStars = (t: Track) => {
 // deslocamento visual da curva, baseado na profundidade z
 const curveOffset = (z: number, curve: number) => curve * 0.0015 * z * z;
 
+type CircuitCorner = { d: number; c: number };
+
+function makeCircuit(trackId: string, intensity: number, lapLength: number): CircuitCorner[] {
+  let seed = 7;
+  for (const ch of trackId) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const corners: CircuitCorner[] = [];
+  let d = 140;
+  let last = 0;
+  while (d < lapLength - 180) {
+    const opts = [0, 0.55, -0.55, 1, -1, 0.55, -0.55, 1, -1];
+    let c = opts[Math.floor(rnd() * opts.length)];
+    if (Math.abs(c) > Math.abs(last) + 0.6) c = last;
+    corners.push({ d, c });
+    last = c;
+    d += (200 + rnd() * 240) / (0.6 + intensity * 0.55);
+  }
+  corners.push({ d: lapLength - 120, c: 0 });
+  return corners;
+}
+
+function circuitCurveAt(seq: CircuitCorner[], lapLength: number, dist: number): number {
+  if (!seq.length) return 0;
+  const x = ((dist % lapLength) + lapLength) % lapLength;
+  let prevC = 0;
+  let seg: CircuitCorner = seq[0];
+  for (let i = 0; i < seq.length; i++) {
+    if (seq[i].d > x) break;
+    prevC = i === 0 ? 0 : seq[i - 1].c;
+    seg = seq[i];
+  }
+  const t = Math.min(1, Math.max(0, (x - seg.d) / 70));
+  return prevC + (seg.c - prevC) * t;
+}
+
 const applyShadows = (g: THREE.Group | null) => {
   if (!g) return;
   g.traverse((o) => {
@@ -173,7 +220,7 @@ function makeBots(playerId: string, dfSpeedMul: number): Bot[] {
 type GameState = {
   x: number; lane: number; speed: number; distance: number; score: number; bonus: number;
   enemies: Enemy[]; items: Item[]; spawnTimer: number; itemTimer: number; nextId: number; lastLane: number;
-  curve: number; curveTarget: number; curveTimer: number;
+  circuit: CircuitCorner[];
   lapStart: number; lapCount: number; lastLap: number | null; bestLap: number | null;
   speedMul: number; handling: number;
   lapLength: number; curveMul: number; trafficMul: number;
@@ -277,13 +324,11 @@ function Rain() {
 
 // Pista em segmentos para permitir curvas (com cenário lateral)
 function Road({
-  curveRef,
-  curveScaleRef,
+  curveFnRef,
   night,
   track,
 }: {
-  curveRef: React.MutableRefObject<number>;
-  curveScaleRef: React.MutableRefObject<number>;
+  curveFnRef: React.MutableRefObject<(ahead: number) => number>;
   night: boolean;
   track: Track;
 }) {
@@ -310,9 +355,9 @@ function Road({
   const standColors = ["#b91c1c", "#1d4ed8"];
 
   useFrame(() => {
-    const curve = curveRef.current * curveScaleRef.current;
+    const fn = curveFnRef.current;
     groups.current.forEach((g, i) => {
-      if (g) g.position.x = curveOffset(segments[i], curve);
+      if (g) g.position.x = curveOffset(segments[i], fn(PLAYER_Z - segments[i]));
     });
   });
 
@@ -369,12 +414,10 @@ function Road({
 
 function DashLines({
   speedRef,
-  curveRef,
-  curveScaleRef,
+  curveFnRef,
 }: {
   speedRef: React.MutableRefObject<number>;
-  curveRef: React.MutableRefObject<number>;
-  curveScaleRef: React.MutableRefObject<number>;
+  curveFnRef: React.MutableRefObject<(ahead: number) => number>;
 }) {
   const group = useRef<THREE.Group>(null);
   const lines = useMemo(() => {
@@ -384,11 +427,11 @@ function DashLines({
   }, []);
   useFrame(() => {
     if (!group.current) return;
-    const curve = curveRef.current * curveScaleRef.current;
+    const fn = curveFnRef.current;
     group.current.children.forEach((child) => {
       child.position.z += speedRef.current * 0.6;
       if (child.position.z > 12) child.position.z -= 144;
-      child.position.x = LANE_X[Math.round((child.userData.laneIdx ?? 1))] - 1.125 + curveOffset(child.position.z, curve);
+      child.position.x = LANE_X[Math.round((child.userData.laneIdx ?? 1))] - 1.125 + curveOffset(child.position.z, fn(PLAYER_Z - child.position.z));
     });
   });
   return (
@@ -436,15 +479,7 @@ function GameWorld({
     const s = gameRef.current;
     const playing = statusRef.current === "playing";
     const dt = Math.min(delta, 0.05);
-
-    if (playing) {
-      s.curveTimer -= dt;
-      if (s.curveTimer <= 0) {
-        s.curveTarget = Math.random() < 0.3 ? 0 : Math.random() < 0.5 ? -1 : 1;
-        s.curveTimer = 5 + Math.random() * 3;
-      }
-      s.curve += (s.curveTarget - s.curve) * Math.min(1, dt * 0.5);
-    }
+    const ca = (ahead: number) => circuitCurveAt(s.circuit, s.lapLength, s.distance + ahead);
 
     if (playing) {
       if (s.invuln > 0) s.invuln -= dt;
@@ -583,7 +618,7 @@ function GameWorld({
     }
 
     if (playerRef.current) {
-      playerRef.current.position.x = s.x + curveOffset(PLAYER_Z, s.curve);
+      playerRef.current.position.x = s.x + curveOffset(PLAYER_Z, ca(0));
       playerRef.current.position.y = playing ? 0.08 * Math.sin(state.clock.elapsedTime * 30) : 0;
       playerRef.current.visible = s.invuln > 0 ? Math.floor(state.clock.elapsedTime * 8) % 2 === 0 : true;
     }
@@ -604,7 +639,7 @@ function GameWorld({
         const e = s.enemies[i];
         child.visible = !!e;
         if (!e) return;
-        child.position.set(LANE_X[e.lane] + curveOffset(e.z, s.curve), 0, e.z);
+        child.position.set(LANE_X[e.lane] + curveOffset(e.z, ca(PLAYER_Z - e.z)), 0, e.z);
       });
     }
 
@@ -613,7 +648,7 @@ function GameWorld({
         const it = s.items[i];
         child.visible = !!it;
         if (!it) return;
-        child.position.set(LANE_X[it.lane] + curveOffset(it.z, s.curve), 0.75, it.z);
+        child.position.set(LANE_X[it.lane] + curveOffset(it.z, ca(PLAYER_Z - it.z)), 0.75, it.z);
         child.rotation.y = state.clock.elapsedTime * 2.5;
       });
     }
@@ -668,7 +703,7 @@ function CameraRig({
   useFrame((state) => {
     const s = gameRef.current;
     const cam = state.camera;
-    const curve = s.curve * s.curveMul;
+    const curve = circuitCurveAt(s.circuit, s.lapLength, s.distance) * s.curveMul;
     let tx = s.x * 0.55 + curveOffset(PLAYER_Z, curve);
     let ty = 3.4;
     let tz = 9;
@@ -739,7 +774,7 @@ function RemotePlayers({
       }
       g.visible = true;
       const z = PLAYER_Z - rel;
-      g.position.set(r.x + curveOffset(z, s.curve), 0, z);
+      g.position.set(r.x + curveOffset(z, circuitCurveAt(s.circuit, s.lapLength, s.distance + PLAYER_Z - z) * s.curveMul), 0, z);
     });
   });
 
@@ -781,6 +816,7 @@ export default function F1RacingGame() {
   const [crashAt, setCrashAt] = useState(0);
   const [mode, setMode] = useState<"solo" | "multi" | "bots">("solo");
   const [raceResults, setRaceResults] = useState<RaceResult[] | null>(null);
+  const [quali, setQuali] = useState<QualiRow[] | null>(null);
   const [netStatus, setNetStatus] = useState<"off" | "connecting" | "lobby" | "error">("off");
   const [serverUrl, setServerUrl] = useState(
     typeof window !== "undefined" && window.location.protocol === "https:"
@@ -815,7 +851,7 @@ export default function F1RacingGame() {
   const gameRef = useRef<GameState>({
     x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0, bonus: 0,
     enemies: [], items: [], spawnTimer: 0, itemTimer: 3, nextId: 1, lastLane: -1,
-    curve: 0, curveTarget: 0, curveTimer: 5,
+    circuit: [],
     lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
     speedMul: 1, handling: 1,
     lapLength: LAP_LENGTH, curveMul: 1, trafficMul: 1,
@@ -824,8 +860,11 @@ export default function F1RacingGame() {
     botsOn: false, bots: [], raceLaps: 0,
     raceFinished: false, finishPlace: 1, playerPlace: null,
   });
-  const curveRef = useRef(0);
-  const curveScaleRef = useRef(1);
+  const curveFnRef = useRef<(ahead: number) => number>(() => 0);
+  curveFnRef.current = (ahead: number) => {
+    const g = gameRef.current;
+    return circuitCurveAt(g.circuit, g.lapLength, g.distance + ahead) * g.curveMul;
+  };
   const speedRef = useRef(14);
 
   // ===== áudio: motor + efeitos =====
@@ -910,8 +949,6 @@ export default function F1RacingGame() {
     const loop = () => {
       const s: GameState = gameRef.current;
       speedRef.current = s.speed;
-      curveRef.current = s.curve;
-      curveScaleRef.current = s.curveMul;
 
       const net = netRef.current;
       if (net.connected && statusRef.current === "playing") {
@@ -981,24 +1018,25 @@ export default function F1RacingGame() {
   }, [sfx]);
 
   const beginRace = useCallback(
-    (opts?: { track?: Track; difficulty?: DifficultyId; multi?: boolean; bots?: boolean }) => {
+    (opts?: { track?: Track; difficulty?: DifficultyId; multi?: boolean; bots?: boolean; raceBots?: Bot[] }) => {
       remotesRef.current = [];
       const d = driverRef.current;
       const t = opts?.track ?? trackRef.current;
       const df = DIFFICULTIES.find((x) => x.id === (opts?.difficulty ?? diffRef.current.id)) ?? DIFFICULTIES[1];
       const botsOn = !!opts?.bots;
+      const lapLen = botsOn ? RACE_LAP_LENGTH : t.lapLength;
       gameRef.current = {
         x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0, bonus: 0,
         enemies: [], items: [], spawnTimer: 1.2, itemTimer: 3, nextId: 1, lastLane: -1,
-        curve: 0, curveTarget: 0, curveTimer: 5,
+        circuit: makeCircuit(t.id, t.curve, lapLen),
         lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
         speedMul: d.speed * df.speedMul, handling: d.handling,
-        lapLength: botsOn ? RACE_LAP_LENGTH : t.lapLength,
+        lapLength: lapLen,
         curveMul: t.curve, trafficMul: t.traffic * df.trafficMul,
         lives: df.lives, invuln: 0, nitro: 0, nitroActive: 0,
         multi: !!opts?.multi,
         botsOn,
-        bots: botsOn ? makeBots(d.id, df.speedMul) : [],
+        bots: botsOn ? (opts.raceBots ?? makeBots(d.id, df.speedMul)) : [],
         raceLaps: botsOn ? RACE_LAPS : 0,
         raceFinished: false, finishPlace: 1, playerPlace: null,
       };
@@ -1012,8 +1050,38 @@ export default function F1RacingGame() {
     setMyPlace(null);
     setCrashAt(0);
     setRaceResults(null);
+    setQuali(null);
     if (mode === "multi") netRef.current.sendStart({ trackId: trackRef.current.id, difficulty: diffRef.current.id });
-    beginRace({ multi: mode === "multi", bots: mode === "bots" });
+    if (mode === "bots") {
+      const me = driverRef.current;
+      const rows: QualiRow[] = [
+        { name: me.name, color: me.color, you: true, driverId: me.id, time: qualiTime(me.speed, me.handling, Math.random() * 2.2) },
+        ...DRIVERS.filter((d) => d.id !== me.id)
+          .sort(() => Math.random() - 0.5)
+          .slice(0, BOT_COUNT)
+          .map((d) => ({ name: d.name, color: d.color, you: false, driverId: d.id, time: qualiTime(d.speed, d.handling, Math.random() * 2.2) })),
+      ];
+      rows.sort((a, b) => a.time - b.time);
+      setQuali(rows);
+      const pIdx = rows.findIndex((r) => r.you);
+      const raceBots: Bot[] = rows
+        .map((r, i) => ({ row: r, gridPos: i }))
+        .filter((x) => !x.row.you)
+        .map((x, i) => {
+          const d = DRIVERS.find((dd) => dd.id === x.row.driverId) ?? DRIVERS[1];
+          return {
+            id: `bot-${d.id}`, name: d.name, color: d.color, host: false,
+            dist: (pIdx - x.gridPos) * 8, lane: i % 4, x: LANE_X[i % 4], speed: 14,
+            lapCount: 1, crashed: false, place: null, bestLap: null,
+            laneTimer: 1 + Math.random() * 2,
+            pace: d.speed * diffRef.current.speedMul * (0.97 + i * 0.014),
+            finished: false,
+          };
+        });
+      beginRace({ bots: true, raceBots });
+      return;
+    }
+    beginRace({ multi: mode === "multi" });
   }, [beginRace, mode]);
 
   const activateNitro = useCallback(() => {
@@ -1213,8 +1281,8 @@ export default function F1RacingGame() {
               shadow-camera-bottom={-140}
             />
             {night && <pointLight position={[0, 2, PLAYER_Z]} intensity={12} distance={12} color="#fef9c3" />}
-            <Road curveRef={curveRef} curveScaleRef={curveScaleRef} night={night} track={track} />
-            <DashLines speedRef={speedRef} curveRef={curveRef} curveScaleRef={curveScaleRef} />
+            <Road curveFnRef={curveFnRef} night={night} track={track} />
+            <DashLines speedRef={speedRef} curveFnRef={curveFnRef} />
             <GameWorld
               statusRef={statusRef}
               gameRef={gameRef}
@@ -1461,20 +1529,37 @@ export default function F1RacingGame() {
           )}
 
           {status === "countdown" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-6 bg-black/70 backdrop-blur-sm">
-              <div className="f1-panel flex gap-2 px-4 py-3">
-                {[1, 2, 3, 4, 5].map((i) => (
-                  <div
-                    key={i}
-                    className={`h-10 w-10 rounded-full border-2 border-white/20 ${
-                      5 - count >= i ? "bg-red-500 shadow-[0_0_24px_#e10600]" : "bg-white/5"
-                    }`}
-                  />
-                ))}
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 backdrop-blur-sm sm:flex-row sm:gap-12 sm:px-10">
+              <div className="flex flex-col items-center gap-4">
+                <div className="f1-panel flex gap-2 px-4 py-3">
+                  {[1, 2, 3, 4, 5].map((i) => (
+                    <div
+                      key={i}
+                      className={`h-10 w-10 rounded-full border-2 border-white/20 ${
+                        5 - count >= i ? "bg-red-500 shadow-[0_0_24px_#e10600]" : "bg-white/5"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <h2 className="f1-title text-5xl tracking-widest">
+                  {count > 0 ? count : <span className="animate-[lightsout_0.4s_ease-out] text-emerald-400">LIGHTS OUT! 🏁</span>}
+                </h2>
               </div>
-              <h2 className="f1-title text-5xl tracking-widest">
-                {count > 0 ? count : <span className="animate-[lightsout_0.4s_ease-out] text-emerald-400">LIGHTS OUT! 🏁</span>}
-              </h2>
+              {quali && (
+                <div className="f1-panel w-48 px-3 py-2">
+                  <div className="f1-title mb-1 text-[10px] text-red-400">▸ Grid de largada</div>
+                  {quali.map((r, i) => (
+                    <div key={r.driverId} className={`f1-font flex justify-between text-xs ${r.you ? "font-black text-amber-300" : "text-white/70"}`}>
+                      <span>
+                        <b>P{i + 1}</b>{" "}
+                        <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: r.color }} />
+                        {r.name}{r.you ? " ★" : ""}
+                      </span>
+                      <span>{fmtTime(r.time)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
