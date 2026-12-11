@@ -5,11 +5,59 @@ body {
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
 
+.f1-font {
+  font-family: "Titillium Web", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+}
+
+.f1-title {
+  font-family: "Titillium Web", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  font-style: italic;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.f1-panel {
+  font-family: "Titillium Web", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  background: linear-gradient(135deg, rgba(2, 6, 23, 0.92), rgba(15, 23, 42, 0.82));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 14px) 100%, 0 100%);
+  backdrop-filter: blur(4px);
+}
+
+.f1-carbon {
+  background-color: #070b14;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.035) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.035) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+}
+
+.f1-redbar {
+  background: linear-gradient(90deg, #e10600, #ff4b3e);
+}
+
 @keyframes flash {
   from {
     opacity: 1;
   }
   to {
     opacity: 0;
+  }
+}
+
+@keyframes lightsout {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
   }
 }

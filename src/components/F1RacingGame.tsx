@@ -826,7 +826,7 @@ export default function F1RacingGame() {
   const [, setTick] = useState(0);
 
   useEffect(() => {
-    const hud = setInterval(() => setTick((t) => t + 1), 400);
+    const hud = setInterval(() => setTick((t) => t + 1), 150);
     return () => clearInterval(hud);
   }, []);
 
@@ -1051,27 +1051,31 @@ export default function F1RacingGame() {
   const skyColor = night ? "#020617" : track.colors.sky;
   const standings = [...players].sort((a, b) => b.dist - a.dist);
   const trackBest = records.byTrack[track.id] ?? 0;
+  const s0 = gameRef.current;
+  const kmh = Math.round(s0.speed * 9);
+  const gear = Math.min(8, 1 + Math.floor(kmh / 40));
+  const rpm = (kmh % 40) / 40;
+  const curLapT = (s0.distance - s0.lapStart) / Math.max(1, s0.speed);
+  const myPos =
+    mode === "multi"
+      ? 1 + remotesRef.current.filter((r) => !r.crashed && r.dist > s0.distance).length
+      : null;
 
   return (
     <div className={`min-h-screen p-4 text-white ${night ? "bg-[radial-gradient(circle_at_top,#1e1b4b,#020617)]" : "bg-[radial-gradient(circle_at_top,#0c4a6e,#020617)]"}`}>
       <div className="mx-auto flex max-w-4xl flex-col items-center gap-4">
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-2xl font-bold">🏎️ Leo Formula Racing</h1>
-            <p className="text-sm text-white/60">Setas/A-D trocam de faixa · Shift = nitro · C = câmera · Espaço = largar</p>
+        <div className="f1-panel flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2">
+          <div className="flex items-center gap-3">
+            <div className="f1-redbar h-9 w-1.5" />
+            <div>
+              <h1 className="f1-title text-xl leading-none">Leo Formula Racing</h1>
+              <p className="text-[11px] text-white/50">Setas/A-D faixa · Shift nitro · C câmera · Espaço largar</p>
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge className="bg-white/10 text-white">🏎️ {driver.name}</Badge>
             <Badge className="bg-white/10 text-white">{track.flag} {track.name}</Badge>
             <Badge className="bg-white/10 text-white">Recorde: {records.best}</Badge>
-            {status === "playing" && (
-              <>
-                <Badge className="bg-red-500/20 text-red-200">{"❤️".repeat(Math.max(0, gameRef.current.lives)) || "💀"}</Badge>
-                <Badge className="bg-amber-500/20 text-amber-200">⚡ {Math.round(gameRef.current.nitro)}%</Badge>
-                <Badge className="bg-emerald-500/20 text-emerald-200">Volta {gameRef.current.lapCount}</Badge>
-                <Badge className="bg-purple-500/20 text-purple-200">Melhor volta: {fmtTime(bestLap)}</Badge>
-              </>
-            )}
             <Button variant="outline" size="sm" onClick={cycleCam}>
               🎥 {camMode === "chase" ? "Perseguição" : camMode === "cockpit" ? "Cockpit" : "Topo"}
             </Button>
@@ -1129,13 +1133,81 @@ export default function F1RacingGame() {
             className="absolute right-2 top-2 h-[200px] w-[44px] rounded-lg border border-white/10"
           />
 
+          {status === "playing" && (
+            <div className="pointer-events-none absolute inset-0 select-none">
+              <div className="absolute left-2 top-2 flex flex-col gap-1">
+                <div className="f1-panel px-3 py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="f1-redbar inline-block h-3 w-1" />
+                    <span className="f1-title text-sm">Volta {s0.lapCount}</span>
+                  </div>
+                  <div className="f1-font text-3xl font-black italic leading-none">{fmtTime(curLapT)}</div>
+                  <div className="f1-font mt-1 flex gap-3 text-[10px] uppercase tracking-wide text-white/50">
+                    <span>Últ <b className="text-white/90">{fmtTime(lastLap)}</b></span>
+                    <span>Melhor <b className="text-purple-300">{fmtTime(bestLap)}</b></span>
+                  </div>
+                </div>
+                {myPos !== null && (
+                  <div className="f1-panel f1-font px-3 py-1 text-lg font-black italic">
+                    <span className="text-amber-300">P{myPos}</span>
+                    <span className="text-white/40"> / {players.length}</span>
+                  </div>
+                )}
+                <div className="f1-panel f1-font px-3 py-0.5 text-sm">{"❤️".repeat(Math.max(0, s0.lives)) || "💀"}</div>
+              </div>
+
+              <div className="absolute bottom-3 left-3">
+                <div className="f1-panel flex items-end gap-3 px-3 py-2">
+                  <div>
+                    <div className="f1-font flex items-baseline gap-1">
+                      <span className="text-5xl font-black italic leading-none">{kmh}</span>
+                      <span className="text-[10px] font-bold tracking-widest text-white/40">KM/H</span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-40 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-red-500"
+                        style={{ width: `${Math.round(rpm * 100)}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
+                        <div className="h-full rounded-full bg-sky-400" style={{ width: `${Math.round(s0.nitro)}%` }} />
+                      </div>
+                      <span
+                        className={`f1-font text-[10px] font-black tracking-widest ${
+                          s0.nitroActive > 0
+                            ? "animate-pulse text-amber-300"
+                            : s0.nitro >= NITRO_COST
+                              ? "text-emerald-300"
+                              : "text-white/30"
+                        }`}
+                      >
+                        {s0.nitroActive > 0 ? "NITRO!" : s0.nitro >= NITRO_COST ? "NITRO PRONTO" : "NITRO"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="f1-panel flex h-14 w-14 flex-col items-center justify-center">
+                    <span className="f1-font text-3xl font-black italic leading-none text-amber-300">{gear}</span>
+                    <span className="text-[9px] tracking-widest text-white/40">MARCHA</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {crashAt > 0 && (
             <div key={crashAt} className="pointer-events-none absolute inset-0 animate-[flash_0.45s_ease-out_forwards] bg-red-500/40" />
           )}
 
           {status === "menu" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black/60 p-4 backdrop-blur-sm">
-              <h2 className="text-3xl font-bold">🏎️ Leo Formula Racing</h2>
+            <div className="f1-carbon absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto p-4">
+              <div className="flex items-center gap-3">
+                <div className="f1-redbar h-10 w-1.5" />
+                <div>
+                  <h2 className="f1-title text-3xl leading-none">Leo Formula Racing</h2>
+                  <p className="text-[10px] uppercase tracking-[0.3em] text-white/40">Selecione piloto · circuito · dificuldade</p>
+                </div>
+              </div>
               <div className="flex gap-2">
                 <Button variant={mode === "solo" ? "default" : "outline"} size="sm" onClick={() => setMode("solo")}>🎮 Solo</Button>
                 <Button variant={mode === "multi" ? "default" : "outline"} size="sm" onClick={() => setMode("multi")}>🌐 Multiplayer</Button>
@@ -1152,7 +1224,7 @@ export default function F1RacingGame() {
                   </Button>
                 ))}
               </div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pilotos</p>
+              <p className="f1-title text-xs text-red-400">▸ Pilotos</p>
               <div className="grid max-h-40 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
                 {DRIVERS.map((d) => (
                   <button
@@ -1161,7 +1233,7 @@ export default function F1RacingGame() {
                     onClick={() => setDriverId(d.id)}
                     className={`flex flex-col gap-1.5 rounded-xl border p-2.5 text-left transition-all ${
                       d.id === driverId
-                        ? "border-white/60 bg-white/15 ring-2 ring-white/40"
+                        ? "border-red-500/70 bg-red-500/15 ring-2 ring-red-500/50"
                         : "border-white/10 bg-black/30 hover:border-white/30 hover:bg-white/5"
                     }`}
                   >
@@ -1175,7 +1247,7 @@ export default function F1RacingGame() {
                   </button>
                 ))}
               </div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-white/40">Pistas</p>
+              <p className="f1-title text-xs text-red-400">▸ Circuitos</p>
               <div className="grid max-h-36 w-full max-w-md grid-cols-2 gap-2 overflow-y-auto px-1 sm:grid-cols-3">
                 {TRACKS.map((t) => (
                   <button
@@ -1188,7 +1260,7 @@ export default function F1RacingGame() {
                     }}
                     className={`flex flex-col gap-0.5 rounded-xl border p-2.5 text-left transition-all ${
                       t.id === trackId
-                        ? "border-white/60 bg-white/15 ring-2 ring-white/40"
+                        ? "border-red-500/70 bg-red-500/15 ring-2 ring-red-500/50"
                         : "border-white/10 bg-black/30 hover:border-white/30 hover:bg-white/5"
                     }`}
                   >
@@ -1268,30 +1340,35 @@ export default function F1RacingGame() {
                   )}
                 </div>
               )}
-              {mode === "solo" && <Button size="lg" onClick={start}>Largar</Button>}
+              {mode === "solo" && <Button size="lg" onClick={start}>LARGAR ▶</Button>}
             </div>
           )}
 
           {status === "countdown" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-6 bg-black/70 backdrop-blur-sm">
-              <div className="flex gap-2">
+              <div className="f1-panel flex gap-2 px-4 py-3">
                 {[1, 2, 3, 4, 5].map((i) => (
                   <div
                     key={i}
-                    className={`h-10 w-10 rounded-full border-2 border-white/30 ${
-                      5 - count >= i ? "bg-red-500 shadow-[0_0_20px_#ef4444]" : "bg-white/10"
+                    className={`h-10 w-10 rounded-full border-2 border-white/20 ${
+                      5 - count >= i ? "bg-red-500 shadow-[0_0_24px_#e10600]" : "bg-white/5"
                     }`}
                   />
                 ))}
               </div>
-              <h2 className="text-5xl font-black tracking-widest">{count > 0 ? count : "GO! 🏁"}</h2>
+              <h2 className="f1-title text-5xl tracking-widest">
+                {count > 0 ? count : <span className="animate-[lightsout_0.4s_ease-out] text-emerald-400">LIGHTS OUT! 🏁</span>}
+              </h2>
             </div>
           )}
 
           {status === "over" && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 overflow-y-auto bg-black/70 p-4 backdrop-blur-sm">
-              <h2 className="text-2xl font-bold">💥 Bateu!</h2>
-              <p className="text-lg">Pontuação: <span className="font-bold text-amber-300">{score}</span></p>
+            <div className="f1-carbon absolute inset-0 flex flex-col items-center justify-center gap-4 overflow-y-auto p-4">
+              <h2 className="f1-title text-3xl">Fim de corrida 💥</h2>
+              <div className="f1-panel px-8 py-3 text-center">
+                <div className="f1-font text-[10px] uppercase tracking-widest text-white/40">Pontuação</div>
+                <div className="f1-font text-4xl font-black italic text-amber-300">{score}</div>
+              </div>
               <p className="text-sm text-white/70">Última volta: {fmtTime(lastLap)} · Melhor volta: {fmtTime(bestLap)}</p>
               {myPlace !== null && <Badge className="bg-sky-500/20 text-sky-200">🏁 {myPlace}º lugar de {players.length}</Badge>}
               {score >= records.best && score > 0 && <Badge className="bg-amber-500/20 text-amber-200">🏆 Novo recorde!</Badge>}
@@ -1300,10 +1377,10 @@ export default function F1RacingGame() {
               )}
               {mode === "multi" && (
                 <div className="w-full max-w-xs rounded-xl border border-white/10 bg-black/40 p-3 text-sm">
-                  <div className="mb-1 font-bold text-white/80">📊 Corrida ao vivo</div>
+                  <div className="f1-title mb-1 text-xs text-red-400">▸ Classificação</div>
                   {standings.map((p, i) => (
-                    <div key={p.id} className="flex justify-between text-white/70">
-                      <span>{["🥇", "🥈", "🥉"][i] ?? `${i + 1}.`} {p.name}{p.crashed ? " 💥" : ""}</span>
+                    <div key={p.id} className="f1-font flex justify-between text-white/70">
+                      <span><b className="text-white/90">P{i + 1}</b> {p.name}{p.crashed ? " 💥" : ""}</span>
                       <span>{p.dist} m</span>
                     </div>
                   ))}
