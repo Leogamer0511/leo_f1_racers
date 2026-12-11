@@ -768,7 +768,7 @@ function RemotePlayers({
       const r = remotes[i];
       if (!g) return;
       const rel = r && !r.crashed ? r.dist - s.distance : null;
-      if (rel === null || rel < -126 || rel > 14) {
+      if (rel === null || rel < -126 || rel > 132) {
         g.visible = false;
         return;
       }
