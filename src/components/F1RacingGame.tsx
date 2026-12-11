@@ -16,6 +16,10 @@ const NITRO_COST = 30;
 
 const FLAME_BLUE = new THREE.Color("#7dd3fc");
 const FLAME_ORANGE = new THREE.Color("#fb923c");
+
+const RACE_LAPS = 2;
+const RACE_LAP_LENGTH = 1200;
+const BOT_COUNT = 5;
 const NITRO_TIME = 1.6;
 
 type Enemy = { id: number; lane: number; z: number; speed: number; color: string };
@@ -145,6 +149,27 @@ const StatBar = ({ label, value }: { label: string; value: number }) => (
   </div>
 );
 
+type Bot = RemotePlayer & { laneTimer: number; pace: number; finished: boolean };
+
+type RaceResult = {
+  name: string; color: string; you: boolean;
+  finished: boolean; place: number | null; dist: number; pos: number;
+};
+
+function makeBots(playerId: string, dfSpeedMul: number): Bot[] {
+  const pool = DRIVERS.filter((d) => d.id !== playerId)
+    .sort(() => Math.random() - 0.5)
+    .slice(0, BOT_COUNT);
+  return pool.map((d, i) => ({
+    id: `bot-${d.id}`, name: d.name, color: d.color, host: false,
+    dist: -8 - i * 5, lane: i % 4, x: LANE_X[i % 4], speed: 14,
+    lapCount: 1, crashed: false, place: null, bestLap: null,
+    laneTimer: 1 + Math.random() * 2,
+    pace: d.speed * dfSpeedMul * (0.97 + i * 0.014),
+    finished: false,
+  }));
+}
+
 type GameState = {
   x: number; lane: number; speed: number; distance: number; score: number; bonus: number;
   enemies: Enemy[]; items: Item[]; spawnTimer: number; itemTimer: number; nextId: number; lastLane: number;
@@ -154,6 +179,8 @@ type GameState = {
   lapLength: number; curveMul: number; trafficMul: number;
   lives: number; invuln: number; nitro: number; nitroActive: number;
   multi: boolean;
+  botsOn: boolean; bots: Bot[]; raceLaps: number;
+  raceFinished: boolean; finishPlace: number; playerPlace: number | null;
 };
 
 const ENEMY_COLORS = ["#ef4444", "#f59e0b", "#22d3ee", "#a78bfa", "#34d399", "#f472b6", "#e2e8f0"];
@@ -385,6 +412,7 @@ function GameWorld({
   driverColor,
   rain,
   trafficRef,
+  remotesRef,
   sfx,
 }: {
   statusRef: React.MutableRefObject<string>;
@@ -395,6 +423,7 @@ function GameWorld({
   driverColor: string;
   rain: boolean;
   trafficRef: React.MutableRefObject<NetTraffic[]>;
+  remotesRef: React.MutableRefObject<RemotePlayer[]>;
   sfx: (name: SfxName) => void;
 }) {
   const playerRef = useRef<THREE.Group>(null);
@@ -439,11 +468,45 @@ function GameWorld({
       const targetX = LANE_X[s.lane];
       s.x += (targetX - s.x) * Math.min(1, dt * 10 * s.handling * (rain ? 0.72 : 1));
 
+      if (s.botsOn) {
+        const base = 14 + s.score / 90;
+        for (const b of s.bots) {
+          if (b.finished) continue;
+          b.laneTimer -= dt;
+          if (b.laneTimer <= 0) {
+            b.lane = Math.floor(Math.random() * 4);
+            b.laneTimer = 1.5 + Math.random() * 2.5;
+          }
+          b.x += (LANE_X[b.lane] - b.x) * Math.min(1, dt * 6);
+          const gap = b.dist - s.distance;
+          const rubber = gap > 60 ? 0.9 : gap < -40 ? 1.14 : 1;
+          const wobble = 1 + 0.04 * Math.sin(state.clock.elapsedTime * 0.7 + b.dist * 0.1);
+          b.speed = base * b.pace * rubber * wobble;
+          b.dist += b.speed * dt;
+          b.lapCount = Math.min(s.raceLaps, Math.floor(Math.max(0, b.dist) / s.lapLength) + 1);
+          if (b.dist >= s.lapLength * s.raceLaps) {
+            b.finished = true;
+            b.place = s.finishPlace;
+            s.finishPlace += 1;
+          }
+        }
+        remotesRef.current = s.bots;
+        if (!s.raceFinished && s.distance >= s.lapLength * s.raceLaps) {
+          s.raceFinished = true;
+          s.playerPlace = s.finishPlace;
+          s.finishPlace += 1;
+          statusRef.current = "over";
+          onGameOver(s.score, { lastLap: s.lastLap, bestLap: s.bestLap });
+        }
+      }
+
       if (s.multi) {
         // tráfego sincronizado pelo servidor
         s.enemies = trafficRef.current.map((t) => ({
           id: t.id, lane: t.lane, z: PLAYER_Z - (t.d - s.distance), speed: t.speed, color: t.color,
         }));
+      } else if (s.botsOn) {
+        s.enemies = [];
       } else {
         s.spawnTimer -= dt;
         if (s.spawnTimer <= 0) {
@@ -464,7 +527,7 @@ function GameWorld({
       }
 
       // itens (apenas no solo)
-      if (!s.multi) {
+      if (!s.multi && !s.botsOn) {
         s.itemTimer -= dt;
         if (s.itemTimer <= 0) {
           const lane = Math.floor(Math.random() * 4);
@@ -716,7 +779,8 @@ export default function F1RacingGame() {
   const [camMode, setCamMode] = useState<CamMode>("chase");
   const [records, setRecords] = useState<Records>(() => loadRecords());
   const [crashAt, setCrashAt] = useState(0);
-  const [mode, setMode] = useState<"solo" | "multi">("solo");
+  const [mode, setMode] = useState<"solo" | "multi" | "bots">("solo");
+  const [raceResults, setRaceResults] = useState<RaceResult[] | null>(null);
   const [netStatus, setNetStatus] = useState<"off" | "connecting" | "lobby" | "error">("off");
   const [serverUrl, setServerUrl] = useState(
     typeof window !== "undefined" && window.location.protocol === "https:"
@@ -757,6 +821,8 @@ export default function F1RacingGame() {
     lapLength: LAP_LENGTH, curveMul: 1, trafficMul: 1,
     lives: 2, invuln: 0, nitro: 0, nitroActive: 0,
     multi: false,
+    botsOn: false, bots: [], raceLaps: 0,
+    raceFinished: false, finishPlace: 1, playerPlace: null,
   });
   const curveRef = useRef(0);
   const curveScaleRef = useRef(1);
@@ -915,19 +981,26 @@ export default function F1RacingGame() {
   }, [sfx]);
 
   const beginRace = useCallback(
-    (opts?: { track?: Track; difficulty?: DifficultyId; multi?: boolean }) => {
+    (opts?: { track?: Track; difficulty?: DifficultyId; multi?: boolean; bots?: boolean }) => {
+      remotesRef.current = [];
       const d = driverRef.current;
       const t = opts?.track ?? trackRef.current;
       const df = DIFFICULTIES.find((x) => x.id === (opts?.difficulty ?? diffRef.current.id)) ?? DIFFICULTIES[1];
+      const botsOn = !!opts?.bots;
       gameRef.current = {
         x: LANE_X[1], lane: 1, speed: 14, distance: 0, score: 0, bonus: 0,
         enemies: [], items: [], spawnTimer: 1.2, itemTimer: 3, nextId: 1, lastLane: -1,
         curve: 0, curveTarget: 0, curveTimer: 5,
         lapStart: 0, lapCount: 1, lastLap: null, bestLap: null,
         speedMul: d.speed * df.speedMul, handling: d.handling,
-        lapLength: t.lapLength, curveMul: t.curve, trafficMul: t.traffic * df.trafficMul,
+        lapLength: botsOn ? RACE_LAP_LENGTH : t.lapLength,
+        curveMul: t.curve, trafficMul: t.traffic * df.trafficMul,
         lives: df.lives, invuln: 0, nitro: 0, nitroActive: 0,
         multi: !!opts?.multi,
+        botsOn,
+        bots: botsOn ? makeBots(d.id, df.speedMul) : [],
+        raceLaps: botsOn ? RACE_LAPS : 0,
+        raceFinished: false, finishPlace: 1, playerPlace: null,
       };
       startEngine();
       runCountdown();
@@ -938,8 +1011,9 @@ export default function F1RacingGame() {
   const start = useCallback(() => {
     setMyPlace(null);
     setCrashAt(0);
+    setRaceResults(null);
     if (mode === "multi") netRef.current.sendStart({ trackId: trackRef.current.id, difficulty: diffRef.current.id });
-    beginRace({ multi: mode === "multi" });
+    beginRace({ multi: mode === "multi", bots: mode === "bots" });
   }, [beginRace, mode]);
 
   const activateNitro = useCallback(() => {
@@ -1014,6 +1088,26 @@ export default function F1RacingGame() {
       setScore(sc);
       setLastLap(lapInfo.lastLap);
       setBestLap(lapInfo.bestLap);
+      const gs = gameRef.current;
+      if (gs.botsOn) {
+        const rows = [
+          ...gs.bots.map((b) => ({
+            name: b.name, color: b.color, you: false,
+            finished: b.finished, place: b.place, dist: b.dist,
+          })),
+          {
+            name: driverRef.current.name, color: driverRef.current.color, you: true,
+            finished: gs.raceFinished, place: gs.raceFinished ? gs.playerPlace : null, dist: gs.distance,
+          },
+        ];
+        rows.sort((a, b) => {
+          if (a.place !== null && b.place !== null) return a.place - b.place;
+          if (a.place !== null) return -1;
+          if (b.place !== null) return 1;
+          return b.dist - a.dist;
+        });
+        setRaceResults(rows.map((r, i) => ({ ...r, pos: i + 1 })));
+      }
       setRecords((prev) => {
         const tid = trackRef.current.id;
         const next: Records = {
@@ -1068,7 +1162,9 @@ export default function F1RacingGame() {
   const myPos =
     mode === "multi"
       ? 1 + remotesRef.current.filter((r) => !r.crashed && r.dist > s0.distance).length
-      : null;
+      : mode === "bots"
+        ? 1 + s0.bots.filter((b) => b.dist > s0.distance).length
+        : null;
 
   return (
     <div className={`min-h-screen p-4 text-white ${night ? "bg-[radial-gradient(circle_at_top,#1e1b4b,#020617)]" : "bg-[radial-gradient(circle_at_top,#0c4a6e,#020617)]"}`}>
@@ -1128,6 +1224,7 @@ export default function F1RacingGame() {
               driverColor={driver.color}
               rain={rain}
               trafficRef={trafficRef}
+              remotesRef={remotesRef}
               sfx={sfx}
             />
             <RemotePlayers remotesRef={remotesRef} gameRef={gameRef} night={night} />
@@ -1148,7 +1245,9 @@ export default function F1RacingGame() {
                 <div className="f1-panel px-3 py-1.5">
                   <div className="flex items-center gap-2">
                     <span className="f1-redbar inline-block h-3 w-1" />
-                    <span className="f1-title text-sm">Volta {s0.lapCount}</span>
+                    <span className="f1-title text-sm">
+                      Volta {s0.lapCount}{s0.raceLaps > 0 ? ` / ${s0.raceLaps}` : ""}
+                    </span>
                   </div>
                   <div className="f1-font text-3xl font-black italic leading-none">{fmtTime(curLapT)}</div>
                   <div className="f1-font mt-1 flex gap-3 text-[10px] uppercase tracking-wide text-white/50">
@@ -1159,7 +1258,7 @@ export default function F1RacingGame() {
                 {myPos !== null && (
                   <div className="f1-panel f1-font px-3 py-1 text-lg font-black italic">
                     <span className="text-amber-300">P{myPos}</span>
-                    <span className="text-white/40"> / {players.length}</span>
+                    <span className="text-white/40"> / {mode === "bots" ? 1 + s0.bots.length : players.length}</span>
                   </div>
                 )}
                 <div className="f1-panel f1-font px-3 py-0.5 text-sm">{"❤️".repeat(Math.max(0, s0.lives)) || "💀"}</div>
@@ -1219,6 +1318,7 @@ export default function F1RacingGame() {
               </div>
               <div className="flex gap-2">
                 <Button variant={mode === "solo" ? "default" : "outline"} size="sm" onClick={() => setMode("solo")}>🎮 Solo</Button>
+                <Button variant={mode === "bots" ? "default" : "outline"} size="sm" onClick={() => setMode("bots")}>🤖 Corrida</Button>
                 <Button variant={mode === "multi" ? "default" : "outline"} size="sm" onClick={() => setMode("multi")}>🌐 Multiplayer</Button>
               </div>
               <div className="flex gap-2">
@@ -1349,7 +1449,14 @@ export default function F1RacingGame() {
                   )}
                 </div>
               )}
-              {mode === "solo" && <Button size="lg" onClick={start}>LARGAR ▶</Button>}
+              {mode !== "multi" && (
+                <>
+                  {mode === "bots" && (
+                    <p className="text-xs text-white/50">Corrida de {RACE_LAPS} voltas contra 5 pilotos · sem tráfego · chegue em 1º! 🏁</p>
+                  )}
+                  <Button size="lg" onClick={start}>LARGAR ▶</Button>
+                </>
+              )}
             </div>
           )}
 
@@ -1383,6 +1490,27 @@ export default function F1RacingGame() {
               {score >= records.best && score > 0 && <Badge className="bg-amber-500/20 text-amber-200">🏆 Novo recorde!</Badge>}
               {score >= trackBest && score > 0 && records.best > trackBest && (
                 <Badge className="bg-emerald-500/20 text-emerald-200">{track.flag} Recorde da pista!</Badge>
+              )}
+              {mode === "bots" && raceResults && (
+                <>
+                  <p className="f1-title text-lg">
+                    Você terminou: <span className="text-amber-300">P{raceResults.find((r) => r.you)?.pos ?? "—"}</span>
+                    {!raceResults.find((r) => r.you)?.finished && " (DNF)"}
+                  </p>
+                  <div className="w-full max-w-xs rounded-xl border border-white/10 bg-black/40 p-3 text-sm">
+                    <div className="f1-title mb-1 text-xs text-red-400">▸ Classificação final</div>
+                    {raceResults.map((r) => (
+                      <div key={r.name} className={`f1-font flex justify-between ${r.you ? "font-black text-amber-300" : "text-white/70"}`}>
+                        <span>
+                          <b>P{r.pos}</b>{" "}
+                          <span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: r.color }} />
+                          {r.name}{r.you ? " (você)" : ""}
+                        </span>
+                        <span>{r.finished ? "🏁" : "DNF"}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
               {mode === "multi" && (
                 <div className="w-full max-w-xs rounded-xl border border-white/10 bg-black/40 p-3 text-sm">
