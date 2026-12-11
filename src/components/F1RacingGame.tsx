@@ -797,7 +797,7 @@ function fmtTime(t: number | null) {
 }
 
 export default function F1RacingGame() {
-  const [status, setStatus] = useState<"menu" | "countdown" | "playing" | "over">("menu");
+  const [status, setStatus] = useState<"title" | "menu" | "countdown" | "playing" | "over">("title");
   const [count, setCount] = useState(5);
   const [score, setScore] = useState(0);
   const [lastLap, setLastLap] = useState<number | null>(null);
@@ -817,6 +817,22 @@ export default function F1RacingGame() {
   const [mode, setMode] = useState<"solo" | "multi" | "bots">("solo");
   const [raceResults, setRaceResults] = useState<RaceResult[] | null>(null);
   const [quali, setQuali] = useState<QualiRow[] | null>(null);
+  const gameBoxRef = useRef<HTMLDivElement>(null);
+  const [isFull, setIsFull] = useState(false);
+
+  useEffect(() => {
+    const onChange = () => setIsFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const toggleFull = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      gameBoxRef.current?.requestFullscreen().catch(() => {});
+    }
+  }, []);
   const [netStatus, setNetStatus] = useState<"off" | "connecting" | "lobby" | "error">("off");
   const [serverUrl, setServerUrl] = useState(
     typeof window !== "undefined" && window.location.protocol === "https:"
@@ -1200,8 +1216,15 @@ export default function F1RacingGame() {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const s = gameRef.current;
+      if (e.key === "f") {
+        toggleFull();
+        return;
+      }
       if (statusRef.current !== "playing") {
-        if (e.key === " " && statusRef.current !== "countdown") start();
+        if (e.key === " ") {
+          if (statusRef.current === "title") setStatus("menu");
+          else if (statusRef.current !== "countdown") start();
+        }
         return;
       }
       if (e.key === "ArrowLeft" || e.key === "a") s.lane = Math.max(0, s.lane - 1);
@@ -1211,7 +1234,7 @@ export default function F1RacingGame() {
     };
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
-  }, [start, activateNitro, cycleCam]);
+  }, [start, activateNitro, cycleCam, toggleFull]);
 
   const move = (dir: -1 | 1) => {
     if (statusRef.current !== "playing") return;
@@ -1236,7 +1259,14 @@ export default function F1RacingGame() {
 
   return (
     <div className={`min-h-screen p-4 text-white ${night ? "bg-[radial-gradient(circle_at_top,#1e1b4b,#020617)]" : "bg-[radial-gradient(circle_at_top,#0c4a6e,#020617)]"}`}>
-      <div className="mx-auto flex max-w-4xl flex-col items-center gap-4">
+      <div
+        ref={gameBoxRef}
+        className={
+          isFull
+            ? "fixed inset-0 z-50 flex flex-col items-center gap-2 bg-slate-950 p-2"
+            : "mx-auto flex max-w-4xl flex-col items-center gap-4"
+        }
+      >
         <div className="f1-panel flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="flex items-center gap-3">
             <div className="f1-redbar h-9 w-1.5" />
@@ -1261,10 +1291,13 @@ export default function F1RacingGame() {
             <Button variant="outline" size="sm" onClick={() => setMuted((m) => !m)}>
               {muted ? "🔇 Som" : "🔊 Som"}
             </Button>
+            <Button variant="outline" size="sm" onClick={toggleFull}>
+              ⛶ Tela cheia
+            </Button>
           </div>
         </div>
 
-        <div className="relative h-[520px] w-full overflow-hidden rounded-2xl border border-white/10 shadow-2xl">
+        <div className={`relative w-full overflow-hidden rounded-2xl border border-white/10 shadow-2xl ${isFull ? "min-h-0 flex-1" : "h-[520px]"}`}>
           <Canvas camera={{ position: [0, 3.4, 9], fov: 62 }} shadows>
             <color attach="background" args={[skyColor]} />
             <fog attach="fog" args={[skyColor, 40, 130]} />
@@ -1373,6 +1406,26 @@ export default function F1RacingGame() {
 
           {crashAt > 0 && (
             <div key={crashAt} className="pointer-events-none absolute inset-0 animate-[flash_0.45s_ease-out_forwards] bg-red-500/40" />
+          )}
+
+          {status === "title" && (
+            <div className="f1-carbon absolute inset-0 flex flex-col items-center justify-center gap-7">
+              <div className="flex items-center gap-4">
+                <div className="f1-redbar h-16 w-2" />
+                <div>
+                  <h1 className="f1-title text-4xl leading-none md:text-6xl">
+                    Leo <span className="text-amber-300">Formula Racing</span>
+                  </h1>
+                  <p className="mt-3 text-[10px] uppercase tracking-[0.4em] text-white/40">
+                    10 circuitos · 10 pilotos · multiplayer
+                  </p>
+                </div>
+              </div>
+              <Button size="lg" onClick={() => setStatus("menu")}>▶ ENTRAR</Button>
+              <p className="animate-pulse text-[11px] uppercase tracking-[0.3em] text-white/40">
+                ou pressione espaço · F = tela cheia
+              </p>
+            </div>
           )}
 
           {status === "menu" && (

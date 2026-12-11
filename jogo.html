@@ -9,6 +9,12 @@
     <title>Leo Formula Racing</title>
   </head>
   <body>
+    <div id="loading" style="position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(circle at top,#0c4a6e,#020617);color:#fff;font-family:'Titillium Web',sans-serif">
+      <div style="font-size:34px;font-weight:900;font-style:italic;text-transform:uppercase;letter-spacing:.02em">Leo <span style="color:#fbbf24">Formula Racing</span></div>
+      <div style="width:220px;height:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden"><div style="width:40%;height:100%;background:linear-gradient(90deg,#e10600,#fbbf24);animation:loadbar 1.1s ease-in-out infinite alternate"></div></div>
+      <div style="font-size:12px;letter-spacing:.3em;color:rgba(255,255,255,.5)">CARREGANDO CIRCUITOS...</div>
+      <style>@keyframes loadbar{from{margin-left:-40%}to{margin-left:100%}}</style>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
