@@ -24,13 +24,10 @@ jobs:
 
       - run: npm ci
 
-      - name: Build web (PWA desligado)
-        run: npm run build
+      - name: Build web (PWA desligado) e gerar EXE (instalador + portátil)
+        run: npm run build:exe
         env:
           CAP_PWA: "false"
-
-      - name: Gerar EXE (instalador + portátil)
-        run: npx electron-builder --win nsis portable --publish never
 
       - uses: actions/upload-artifact@v4
         with:
